@@ -1,0 +1,125 @@
+package dev.slne.surf.imp.paper.command
+
+import dev.jorel.commandapi.arguments.ArgumentSuggestions
+import dev.jorel.commandapi.kotlindsl.commandTree
+import dev.jorel.commandapi.kotlindsl.greedyStringArgument
+import dev.jorel.commandapi.kotlindsl.literalArgument
+import dev.jorel.commandapi.kotlindsl.stringArgument
+import dev.slne.surf.api.core.util.logger
+import dev.slne.surf.api.paper.command.executors.anyExecutorSuspend
+import dev.slne.surf.imp.api.gift.CollectSchedule
+import dev.slne.surf.imp.core.client.rpc.RpcOutcome
+import dev.slne.surf.imp.core.client.rpc.rpcCall
+import dev.slne.surf.imp.core.client.rpc.scheduleRpc
+import dev.slne.surf.imp.paper.gift.GiftNotifier
+import dev.slne.surf.imp.paper.i18n.sendTranslated
+import dev.slne.surf.imp.paper.npc.ImpNpcs
+import dev.slne.surf.imp.paper.time.DateInput
+import dev.slne.surf.imp.paper.util.ImpPermissions
+import net.kyori.adventure.audience.Audience
+import java.time.Instant
+
+/** `/imp`: staff commands to link surf-npc NPCs to the imp and set the network-wide collect date. */
+fun impCommand() = commandTree("imp") {
+    withPermission(ImpPermissions.COMMAND_IMP)
+
+    anyExecutorSuspend { sender, _ -> sender.showInfo() }
+
+    literalArgument("info") {
+        withPermission(ImpPermissions.COMMAND_INFO)
+        anyExecutorSuspend { sender, _ -> sender.showInfo() }
+    }
+
+    // npc <npc> [remove]: links a surf-npc NPC to the imp or removes the link
+    literalArgument("npc") {
+        withPermission(ImpPermissions.COMMAND_NPC)
+        stringArgument("npc") {
+            replaceSuggestions(ArgumentSuggestions.strings { ImpNpcs.names().toTypedArray() })
+            anyExecutorSuspend { sender, args -> sender.linkNpc(args["npc"] as String) }
+            literalArgument("remove") {
+                anyExecutorSuspend { sender, args -> sender.unlinkNpc(args["npc"] as String) }
+            }
+        }
+    }
+
+    // date <yyyy-MM-ddTHH:mm|none>
+    literalArgument("date") {
+        withPermission(ImpPermissions.COMMAND_DATE)
+        greedyStringArgument("date") {
+            anyExecutorSuspend { sender, args -> sender.setDate(args["date"] as String) }
+        }
+    }
+}
+
+private suspend fun Audience.setDate(input: String) {
+    val collectFrom: Instant? = if (input.trim().equals("none", ignoreCase = true)) {
+        null
+    } else {
+        DateInput.parse(input)
+            ?: return sendTranslated("imp.command.date.invalid", "input" to input, "example" to DateInput.EXAMPLE)
+    }
+
+    val before = rpcCall { scheduleRpc.getSchedule() } as? RpcOutcome.Ok
+        ?: return sendTranslated("imp.common.unavailable")
+    val after = rpcCall { scheduleRpc.setCollectFrom(collectFrom) } as? RpcOutcome.Ok
+        ?: return sendTranslated("imp.common.unavailable")
+
+    if (collectFrom == null) {
+        sendTranslated("imp.command.date.cleared")
+    } else {
+        sendTranslated("imp.command.date.set", "date" to DateInput.format(collectFrom))
+    }
+    // A date in the past opens collecting right away; the tickers would only notice it on their next run.
+    if (!before.value.open && after.value.open) GiftNotifier.notifyAllOnline()
+}
+
+private suspend fun Audience.showInfo() {
+    val stats = rpcCall { scheduleRpc.stats() } as? RpcOutcome.Ok
+    if (stats == null) {
+        sendTranslated("imp.common.unavailable")
+    } else {
+        showSchedule(stats.value.schedule)
+        sendTranslated("imp.command.info.gifts", "open" to stats.value.open, "collected" to stats.value.collected)
+    }
+
+    val npcs = ImpNpcs.linked()
+    if (npcs.isEmpty()) {
+        sendTranslated("imp.command.info.npc-none")
+    } else {
+        sendTranslated("imp.command.info.npc", "npcs" to npcs.joinToString(", "))
+    }
+}
+
+private fun Audience.showSchedule(schedule: CollectSchedule) {
+    val from = schedule.collectFrom ?: return sendTranslated("imp.command.info.date-none")
+    sendTranslated(
+        if (schedule.open) "imp.command.info.date-open" else "imp.command.info.date-pending",
+        "date" to DateInput.format(from),
+    )
+}
+
+private fun Audience.linkNpc(name: String) {
+    val npc = ImpNpcs.find(name) ?: return sendTranslated("imp.command.npc.unknown", "npc" to name)
+    if (ImpNpcs.isImp(npc)) return sendTranslated("imp.command.npc.already-linked", "npc" to name)
+    try {
+        ImpNpcs.link(npc)
+    } catch (e: Exception) {
+        log.atWarning().withCause(e).log("Could not link NPC %s to the imp", name)
+        return sendTranslated("imp.common.error")
+    }
+    sendTranslated("imp.command.npc.linked", "npc" to name)
+}
+
+private fun Audience.unlinkNpc(name: String) {
+    val npc = ImpNpcs.find(name) ?: return sendTranslated("imp.command.npc.unknown", "npc" to name)
+    if (!ImpNpcs.isImp(npc)) return sendTranslated("imp.command.npc.not-linked", "npc" to name)
+    try {
+        ImpNpcs.unlink(npc)
+    } catch (e: Exception) {
+        log.atWarning().withCause(e).log("Could not unlink NPC %s from the imp", name)
+        return sendTranslated("imp.common.error")
+    }
+    sendTranslated("imp.command.npc.unlinked", "npc" to name)
+}
+
+private val log = logger()
