@@ -79,12 +79,22 @@ object GiftService {
      * Saves the editor contents of [gift], locked with [lockToken]. An emptied gift is withdrawn, and so is one
      * whose contents became too large, with the items going back.
      */
-    suspend fun saveEdit(player: Player, gift: Gift, lockToken: UUID, items: List<ItemStack>, anonymous: Boolean, fallback: Location) {
-        if (items.isEmpty()) return withdraw(player, gift, lockToken, items, fallback, "imp.gift.withdrawn-empty")
+    suspend fun saveEdit(
+        player: Player,
+        gift: Gift,
+        lockToken: UUID,
+        items: List<ItemStack>,
+        overflow: List<ItemStack>,
+        anonymous: Boolean,
+        fallback: Location,
+    ) {
+        // [overflow] did not fit into the editor and goes back whatever happens.
+        val everything = items + overflow
+        if (items.isEmpty()) return withdraw(player, gift, lockToken, everything, fallback, "imp.gift.withdrawn-empty")
         val bytes = GiftItems.encode(items)
         if (bytes.size > GiftLimits.MAX_ITEM_BYTES) {
             player.sendTranslated("imp.gift.too-large")
-            return withdraw(player, gift, lockToken, items, fallback)
+            return withdraw(player, gift, lockToken, everything, fallback)
         }
 
         val outcome = rpcCall { giftRpc.saveEdit(gift.id, lockToken, bytes, anonymous) }
@@ -93,18 +103,21 @@ object GiftService {
             // in the editor. Logged so staff can check this gift by hand.
             log.atSevere().log("Could not save gift %s of %s, items returned", gift.id, player.name)
             player.sendTranslated("imp.common.unavailable")
-            return ItemReturn.giveLater(player, items, fallback)
+            return ItemReturn.giveLater(player, everything, fallback)
         }
         when (outcome.value) {
-            is SaveGiftResult.Saved -> player.sendTranslated("imp.gift.saved", "recipient" to gift.recipientName)
-            SaveGiftResult.Empty -> return withdraw(player, gift, lockToken, items, fallback, "imp.gift.withdrawn-empty")
+            is SaveGiftResult.Saved -> {
+                player.sendTranslated("imp.gift.saved", "recipient" to gift.recipientName)
+                ItemReturn.giveLater(player, overflow, fallback)
+            }
+            SaveGiftResult.Empty -> return withdraw(player, gift, lockToken, everything, fallback, "imp.gift.withdrawn-empty")
             SaveGiftResult.TooLarge -> {
                 player.sendTranslated("imp.gift.too-large")
-                return withdraw(player, gift, lockToken, items, fallback)
+                return withdraw(player, gift, lockToken, everything, fallback)
             }
             SaveGiftResult.LockLost -> {
                 player.sendTranslated("imp.gift.lock-lost")
-                ItemReturn.giveLater(player, items, fallback)
+                ItemReturn.giveLater(player, everything, fallback)
             }
         }
     }

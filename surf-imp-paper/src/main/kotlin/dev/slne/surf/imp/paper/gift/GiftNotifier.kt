@@ -1,5 +1,6 @@
 package dev.slne.surf.imp.paper.gift
 
+import dev.slne.surf.api.core.util.logger
 import dev.slne.surf.imp.api.gift.ReceivedGift
 import dev.slne.surf.imp.core.client.rpc.RpcOutcome
 import dev.slne.surf.imp.core.client.rpc.giftRpc
@@ -16,6 +17,9 @@ import java.util.UUID
  * players on this server are told; players elsewhere learn about their gifts on their next join here.
  */
 object GiftNotifier {
+
+    private val log = logger()
+    private val opening = OpeningTracker()
 
     private val sound = Sound.sound(Key.key("entity.player.levelup"), Sound.Source.MASTER, 0.6f, 1.4f)
 
@@ -41,8 +45,16 @@ object GiftNotifier {
         if (player.isOnline) received(player, outcome.value)
     }
 
-    /** Called when the collect date is reached: every online recipient on this server learns about their gifts. */
-    suspend fun notifyAllOnline() {
+    /** Whether a joining player will be told by the announcement that is still to come. */
+    val announcementPending get() = opening.announcementPending
+
+    /**
+     * Records whether collecting is open. When it just opened, every online recipient on this server learns
+     * about their gifts.
+     */
+    suspend fun observeSchedule(open: Boolean) {
+        if (!opening.observe(open)) return
+        log.atInfo().log("Collect date reached, notifying online recipients")
         Bukkit.getOnlinePlayers().toList().forEach { notifyCollectable(it) }
     }
 

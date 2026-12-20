@@ -9,7 +9,7 @@ unwrap them at the imp NPC.
 Clicking the imp NPC opens a menu:
 
 - **New gift** – enter the recipient's name (they must have played on this server before) and whether the
-  gift is anonymous. An editor opens: put the items into the upper five rows, toggle *Anonymous* if you
+  gift is anonymous. An editor opens: put up to 35 stacks into the framed field, toggle *Anonymous* if you
   like and click *Send* twice. *Cancel* or closing the editor gives the items back.
 - **My gifts** – every gift you sent. An open gift can be edited (closing the editor saves it, an emptied
   gift is withdrawn) or withdrawn (items come back). Once collected, a gift can no longer be changed.

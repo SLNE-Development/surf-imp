@@ -69,8 +69,9 @@ private suspend fun Audience.setDate(input: String) {
     } else {
         sendTranslated("imp.command.date.set", "date" to DateInput.format(collectFrom))
     }
-    // A date in the past opens collecting right away; the tickers would only notice it on their next run.
-    if (!before.value.open && after.value.open) GiftNotifier.notifyAllOnline()
+    // A date in the past opens collecting right away; the ticker would only notice it on its next run.
+    GiftNotifier.observeSchedule(before.value.open)
+    GiftNotifier.observeSchedule(after.value.open)
 }
 
 private suspend fun Audience.showInfo() {

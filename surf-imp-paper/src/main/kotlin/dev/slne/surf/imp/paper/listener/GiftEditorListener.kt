@@ -1,5 +1,6 @@
 package dev.slne.surf.imp.paper.listener
 
+import dev.slne.surf.imp.paper.gui.EditorLayout
 import dev.slne.surf.imp.paper.gui.GiftEditor
 import dev.slne.surf.imp.paper.gui.GiftEditor.CloseAction
 import dev.slne.surf.imp.paper.i18n.sendTranslated
@@ -13,19 +14,19 @@ import org.bukkit.event.inventory.InventoryDragEvent
 import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.ItemStack
 
-/** Locks row 6 of the gift editor, handles its buttons and hands a closed editor to [GiftEditor.handleClose]. */
+/** Locks the frame and button row of the gift editor, handles its buttons and hands a closed editor to [GiftEditor.handleClose]. */
 object GiftEditorListener : Listener {
 
-    private val buttonSlots = GiftEditor.CONTENT_SLOTS until 54
+    private val lockedSlots = EditorLayout.lockedSlots
 
     @EventHandler
     fun onClick(event: InventoryClickEvent) {
         val holder = event.view.topInventory.holder as? GiftEditor.Holder ?: return
         val player = event.whoClicked as? Player ?: return
 
-        if (event.rawSlot !in buttonSlots) {
-            // A shift click from the player's inventory would fill the empty fields of the button row
-            // once the content rows are full, so the item is moved into the content rows by hand.
+        if (event.rawSlot !in lockedSlots) {
+            // A shift click from the player's inventory would fill the empty fields of the frame, so the
+            // item is moved into the content slots by hand.
             if (event.action == InventoryAction.MOVE_TO_OTHER_INVENTORY && event.clickedInventory != event.view.topInventory) {
                 event.isCancelled = true
                 event.currentItem = moveIntoContent(event.view.topInventory, event.currentItem ?: return)
@@ -76,7 +77,7 @@ object GiftEditorListener : Listener {
     @EventHandler
     fun onDrag(event: InventoryDragEvent) {
         if (event.view.topInventory.holder !is GiftEditor.Holder) return
-        if (event.rawSlots.any { it in buttonSlots }) event.isCancelled = true
+        if (event.rawSlots.any { it in lockedSlots }) event.isCancelled = true
     }
 
     @EventHandler
@@ -92,13 +93,13 @@ object GiftEditorListener : Listener {
     }
 
     /**
-     * Moves [item] into the content rows of [inventory], first onto equal stacks, then into empty slots.
+     * Moves [item] into the content slots of [inventory], first onto equal stacks, then into empty slots.
      * Returns what did not fit, or null if all of it did.
      */
     private fun moveIntoContent(inventory: Inventory, item: ItemStack): ItemStack? {
         if (item.isEmpty) return null
         val rest = item.clone()
-        val contentSlots = 0 until GiftEditor.CONTENT_SLOTS
+        val contentSlots = EditorLayout.contentSlots
         for (slot in contentSlots) {
             val target = inventory.getItem(slot) ?: continue
             if (target.isEmpty || !target.isSimilar(rest)) continue
@@ -116,7 +117,7 @@ object GiftEditorListener : Listener {
         return rest
     }
 
-    /** Whether [item] stacks with any button of the editor's last row. */
+    /** Whether [item] stacks with any button of the editor. */
     private fun Inventory.matchesButton(item: ItemStack): Boolean =
-        !item.isEmpty && buttonSlots.any { getItem(it)?.isSimilar(item) == true }
+        !item.isEmpty && lockedSlots.any { getItem(it)?.isSimilar(item) == true }
 }

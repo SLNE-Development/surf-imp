@@ -20,6 +20,7 @@ imp.gift.withdrawn: '<success-prefix/><success>Dein Geschenk an </success><var>{
 imp.gift.withdrawn-empty: '<info-prefix/><info>Dein Geschenk an </info><var>{recipient}</var><info> war leer und wurde zurückgezogen.</info>'
 imp.gift.gone: '<error-prefix/><error>Dieses Geschenk gibt es nicht mehr oder es wurde schon abgeholt.</error>'
 imp.gift.busy: '<error-prefix/><error>Dieses Geschenk wird gerade bearbeitet. Versuche es gleich noch einmal.</error>'
+imp.gift.overflow: '<info>{count, plural, one {Ein Stack passt} other {# Stacks passen}} nicht mehr in das Geschenk und {count, plural, one {kommt} other {kommen}} beim Schließen zu dir zurück.</info>'
 imp.gift.lock-lost: '<error-prefix/><error>Das Geschenk konnte nicht gespeichert werden, weil die Bearbeitung abgelaufen ist. Du hast die Items zurückbekommen.</error>'
 imp.gift.empty: '<error-prefix/><error>Lege zuerst Items in das Geschenk.</error>'
 imp.gift.already-collected: '<info-prefix/><var>{recipient}</var><info> hat dieses Geschenk schon abgeholt, es kann nicht mehr geändert werden.</info>'

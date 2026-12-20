@@ -26,7 +26,7 @@ import org.bukkit.inventory.ItemStack
 import java.util.UUID
 
 /**
- * Editor of one gift: rows 1 to 5 hold the items, row 6 the buttons. A plain Bukkit inventory, because the
+ * Editor of one gift: the items go into the framed part of rows 1 to 5, row 6 holds the buttons (see [EditorLayout]). A plain Bukkit inventory, because the
  * surf inventory framework does not support slots the player fills freely. Clicks are guarded by
  * `GiftEditorListener`, which also calls [handleClose].
  *
@@ -36,12 +36,11 @@ import java.util.UUID
  */
 object GiftEditor {
 
-    const val CONTENT_SLOTS = 45
     const val BACK_SLOT = 45
-    const val RECIPIENT_SLOT = 47
+    const val WITHDRAW_SLOT = 47
     const val ANONYMOUS_SLOT = 49
-    const val SEND_SLOT = 51
-    const val WITHDRAW_SLOT = 53
+    const val RECIPIENT_SLOT = 52
+    const val SEND_SLOT = 53
 
     private val log = logger()
 
@@ -71,18 +70,24 @@ object GiftEditor {
         /** Set once the editor was handled (closed or saved on shutdown), so it is never handled twice. */
         var handled = false
 
+        /** Stored items that do not fit into the editor; they go back to the sender when it closes. */
+        var overflow: List<ItemStack> = emptyList()
+
         val view: Inventory = Bukkit.createInventory(
             this,
-            54,
-            SurfMenuTitle.of(translate(language, "imp.gui.editor.title", "recipient" to mode.recipientName)),
+            EditorLayout.SIZE,
+            SurfMenuTitle.of(
+                translate(language, "imp.gui.editor.title", "recipient" to mode.recipientName),
+                EditorLayout.lockedSlots,
+            ),
         )
 
         override fun getInventory() = view
 
-        fun contents(): List<ItemStack> = (0 until CONTENT_SLOTS).mapNotNull { view.getItem(it)?.takeUnless(ItemStack::isEmpty) }
+        fun contents(): List<ItemStack> = EditorLayout.contentSlots.mapNotNull { view.getItem(it)?.takeUnless(ItemStack::isEmpty) }
 
         fun renderButtons() {
-            // Unused slots of the button row stay empty, so they show as the empty fields of the surf frame.
+            // Unused slots stay empty, so they show as the blocked fields of the frame.
             view.setItem(BACK_SLOT, if (mode is Mode.New) cancelIcon(language) else backIcon(language))
             view.setItem(RECIPIENT_SLOT, recipientIcon(language, mode.recipient, mode.recipientName))
             view.setItem(ANONYMOUS_SLOT, anonymousIcon(language, anonymous))
@@ -118,9 +123,12 @@ object GiftEditor {
                 withContext(plugin.entityDispatcher(player)) {
                     val gift = result.gift
                     val holder = Holder(Mode.Edit(gift, result.lockToken), gift.anonymous, player.language())
-                    GiftItems.decode(gift.items).take(CONTENT_SLOTS).forEachIndexed { slot, item -> holder.view.setItem(slot, item) }
+                    val (shown, overflow) = EditorLayout.split(GiftItems.decode(gift.items))
+                    shown.zip(EditorLayout.contentSlots).forEach { (item, slot) -> holder.view.setItem(slot, item) }
+                    holder.overflow = overflow
                     holder.renderButtons()
                     player.openInventory(holder.view)
+                    if (overflow.isNotEmpty()) player.sendTranslated("imp.gift.overflow", "count" to overflow.size)
                     opened = true
                 }
             }
@@ -151,9 +159,9 @@ object GiftEditor {
 
             is Mode.Edit -> plugin.launch {
                 if (holder.closeAction == CloseAction.WITHDRAW) {
-                    GiftService.withdraw(player, mode.gift, mode.lockToken, items, location)
+                    GiftService.withdraw(player, mode.gift, mode.lockToken, items + holder.overflow, location)
                 } else {
-                    GiftService.saveEdit(player, mode.gift, mode.lockToken, items, holder.anonymous, location)
+                    GiftService.saveEdit(player, mode.gift, mode.lockToken, items, holder.overflow, holder.anonymous, location)
                 }
                 if (holder.closeAction == CloseAction.BACK && player.isOnline) GiftMenus.openSent(player)
             }
@@ -182,13 +190,19 @@ object GiftEditor {
 
             when (val mode = holder.mode) {
                 is Mode.New -> ItemReturn.give(player, items)
-                is Mode.Edit -> saveOnShutdown(player, mode, items, holder.anonymous)
+                is Mode.Edit -> saveOnShutdown(player, mode, items, holder.overflow, holder.anonymous)
             }
         }
     }
 
     /** Saves an edited gift; whatever cannot be saved goes back to the player. */
-    private suspend fun saveOnShutdown(player: Player, mode: Mode.Edit, items: List<ItemStack>, anonymous: Boolean) {
+    private suspend fun saveOnShutdown(
+        player: Player,
+        mode: Mode.Edit,
+        items: List<ItemStack>,
+        overflow: List<ItemStack>,
+        anonymous: Boolean,
+    ) {
         val bytes = GiftItems.encode(items)
         val saved = if (items.isEmpty() || bytes.size > GiftLimits.MAX_ITEM_BYTES) {
             // Empty or too large: withdraw and keep the items with the player.
@@ -202,5 +216,7 @@ object GiftEditor {
             if (items.isNotEmpty()) log.atWarning().log("Gift %s of %s not saved on shutdown, items returned", mode.gift.id, player.name)
             ItemReturn.give(player, items)
         }
+        // Either way the stored gift no longer holds them.
+        ItemReturn.give(player, overflow)
     }
 }

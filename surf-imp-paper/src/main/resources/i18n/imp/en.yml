@@ -20,6 +20,7 @@ imp.gift.withdrawn: '<success-prefix/><success>Your gift to </success><var>{reci
 imp.gift.withdrawn-empty: '<info-prefix/><info>Your gift to </info><var>{recipient}</var><info> was empty and has been withdrawn.</info>'
 imp.gift.gone: '<error-prefix/><error>This gift no longer exists or was already collected.</error>'
 imp.gift.busy: '<error-prefix/><error>This gift is being edited right now. Try again in a moment.</error>'
+imp.gift.overflow: '<info>{count, plural, one {One stack no longer fits} other {# stacks no longer fit}} into the gift and will return to you when you close it.</info>'
 imp.gift.lock-lost: '<error-prefix/><error>The gift could not be saved because editing timed out. Your items were returned.</error>'
 imp.gift.empty: '<error-prefix/><error>Put some items into the gift first.</error>'
 imp.gift.already-collected: '<info-prefix/><var>{recipient}</var><info> already collected this gift, it can no longer be changed.</info>'

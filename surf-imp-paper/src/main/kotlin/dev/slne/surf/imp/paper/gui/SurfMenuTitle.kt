@@ -2,6 +2,7 @@ package dev.slne.surf.imp.paper.gui
 
 import dev.slne.surf.api.core.inventory.framework.internal.appendShiftedComponent
 import dev.slne.surf.api.core.messages.adventure.buildText
+import dev.slne.surf.api.paper.inventory.framework.view.container.component.components.ViewBlockCellComponent
 import dev.slne.surf.api.paper.inventory.framework.view.container.component.components.ViewContainerTitleComponent
 import dev.slne.surf.api.paper.inventory.framework.view.settings.SurfViewSettingsDefaults
 import dev.slne.surf.api.shared.api.util.InternalSurfApi
@@ -15,12 +16,15 @@ import net.kyori.adventure.text.Component
 object SurfMenuTitle {
 
     @OptIn(InternalSurfApi::class)
-    fun of(header: Component): Component {
-        val title = ViewContainerTitleComponent(header)
+    fun of(header: Component, blockedSlots: Collection<Int> = emptyList()): Component {
+        // The title only has an estimated width, so it comes after the cells, as in the framework.
+        val components = blockedSlots.map { ViewBlockCellComponent.forSlot(it) } + ViewContainerTitleComponent(header)
         return buildText {
-            append {
-                appendShiftedComponent(title.positionalShift, title.textureWidth) {
-                    with(title) { renderComponent() }
+            components.forEach { component ->
+                append {
+                    appendShiftedComponent(component.positionalShift, component.textureWidth) {
+                        with(component) { renderComponent() }
+                    }
                 }
             }
             font(SurfViewSettingsDefaults.DEFAULT_MENU_FONT)

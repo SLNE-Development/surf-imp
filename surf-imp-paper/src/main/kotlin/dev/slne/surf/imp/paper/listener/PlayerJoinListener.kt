@@ -15,6 +15,8 @@ object PlayerJoinListener : Listener {
     @EventHandler
     fun onJoin(event: PlayerJoinEvent) {
         val player = event.player
+        // Decided now: a player who is online when collecting opens is told by that announcement.
+        if (GiftNotifier.announcementPending) return
         plugin.launch {
             // After the join messages, so it does not get lost among them.
             delay(3.seconds)
