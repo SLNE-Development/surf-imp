@@ -3,6 +3,7 @@ package dev.slne.surf.imp.paper
 import com.github.shynixn.mccoroutine.folia.SuspendingJavaPlugin
 import dev.slne.surf.imp.core.client.rabbit.RabbitService
 import dev.slne.surf.imp.paper.command.impCommand
+import dev.slne.surf.imp.paper.config.ImpConfig
 import dev.slne.surf.imp.paper.gift.CollectTicker
 import dev.slne.surf.imp.paper.gui.EditLockRefresher
 import dev.slne.surf.imp.paper.gui.GiftEditor
@@ -24,6 +25,7 @@ class PaperMain : SuspendingJavaPlugin() {
     }
 
     override suspend fun onEnableAsync() {
+        ImpConfig.init()
         RabbitService.connect(dataPath)
 
         impCommand()

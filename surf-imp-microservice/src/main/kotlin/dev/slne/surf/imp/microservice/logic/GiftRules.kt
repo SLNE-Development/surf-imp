@@ -38,6 +38,13 @@ object GiftRules {
     /** Until when a lock taken or refreshed at [now] lasts. */
     fun lockUntil(now: Instant): Instant = now.plusMillis(GiftLimits.EDIT_LOCK_DURATION.inWholeMilliseconds)
 
+    /** A message as it is stored: trimmed and no longer than allowed. */
+    fun normalizeMessage(message: String): String = message.trim().take(GiftLimits.MAX_MESSAGE_LENGTH)
+
+    /** Whether [player] can unwrap the package of [gift]: collected by them and not unwrapped yet. */
+    fun canUnwrap(gift: Gift, player: UUID): Boolean =
+        gift.recipient == player && gift.collected && gift.openedAt == null
+
     /** The gift as its recipient sees it: an anonymous sender stays hidden. */
     fun toReceived(gift: Gift) = ReceivedGift(
         id = gift.id,

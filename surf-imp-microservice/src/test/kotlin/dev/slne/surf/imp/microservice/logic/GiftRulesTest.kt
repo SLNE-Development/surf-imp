@@ -67,6 +67,22 @@ class GiftRulesTest {
     }
 
     @Test
+    fun `message is trimmed and capped`() {
+        assertEquals("Hallo", GiftRules.normalizeMessage("  Hallo \n"))
+        assertEquals("", GiftRules.normalizeMessage("   "))
+        assertEquals(GiftLimits.MAX_MESSAGE_LENGTH, GiftRules.normalizeMessage("a".repeat(2000)).length)
+    }
+
+    @Test
+    fun `only the recipient can unwrap a collected package, once`() {
+        val collected = Gift(1u, alice, "Alice", bob, "Bob", items, false, date, collectedAt = date)
+        assertTrue(GiftRules.canUnwrap(collected, bob))
+        assertFalse(GiftRules.canUnwrap(collected, alice))
+        assertFalse(GiftRules.canUnwrap(Gift(1u, alice, "Alice", bob, "Bob", items, false, date, null), bob))
+        assertFalse(GiftRules.canUnwrap(Gift(1u, alice, "Alice", bob, "Bob", items, false, date, date, openedAt = date), bob))
+    }
+
+    @Test
     fun `received gift hides an anonymous sender`() {
         fun gift(anonymous: Boolean) = Gift(1u, alice, "Alice", bob, "Bob", items, anonymous, date, null)
         assertNull(GiftRules.toReceived(gift(anonymous = true)).senderName)

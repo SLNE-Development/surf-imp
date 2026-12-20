@@ -34,6 +34,8 @@ object GiftRepository {
         anonymous = this[GiftsTable.anonymous],
         createdAt = this[GiftsTable.createdAt].toInstant(),
         collectedAt = this[GiftsTable.collectedAt],
+        message = this[GiftsTable.message],
+        openedAt = this[GiftsTable.openedAt],
     )
 
     private fun ResultRow.toLock() = GiftLock(this[GiftsTable.lockToken], this[GiftsTable.lockedUntil])
@@ -45,6 +47,7 @@ object GiftRepository {
         recipientName: String,
         items: ByteArray,
         anonymous: Boolean,
+        message: String,
     ): Gift = suspendTransaction {
         GiftsTable.insertReturning {
             it[GiftsTable.sender] = sender
@@ -53,6 +56,7 @@ object GiftRepository {
             it[GiftsTable.recipientName] = recipientName
             it[GiftsTable.items] = ExposedBlob(items)
             it[GiftsTable.anonymous] = anonymous
+            it[GiftsTable.message] = message
         }.single().toGift()
     }
 
@@ -91,10 +95,11 @@ object GiftRepository {
     }
 
     /** Replaces the contents of a gift and releases its lock. */
-    suspend fun updateContent(id: ULong, items: ByteArray, anonymous: Boolean) = suspendTransaction {
+    suspend fun updateContent(id: ULong, items: ByteArray, anonymous: Boolean, message: String) = suspendTransaction {
         GiftsTable.update({ GiftsTable.id eq id }) {
             it[GiftsTable.items] = ExposedBlob(items)
             it[GiftsTable.anonymous] = anonymous
+            it[GiftsTable.message] = message
             it[lockToken] = null
             it[lockedUntil] = null
         }
@@ -110,6 +115,15 @@ object GiftRepository {
             it[collectedAt] = at
             it[lockToken] = null
             it[lockedUntil] = null
+        } > 0
+    }
+
+    /** Marks a collected package unwrapped; false if it was unwrapped already or is not collected. */
+    suspend fun markOpened(id: ULong, at: Instant): Boolean = suspendTransaction {
+        GiftsTable.update({
+            (GiftsTable.id eq id) and GiftsTable.collectedAt.isNotNull() and GiftsTable.openedAt.isNull()
+        }) {
+            it[openedAt] = at
         } > 0
     }
 

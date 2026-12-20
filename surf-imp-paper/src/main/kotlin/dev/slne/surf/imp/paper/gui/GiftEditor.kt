@@ -49,7 +49,11 @@ object GiftEditor {
         val recipient: UUID
         val recipientName: String
 
-        class New(override val recipient: UUID, override val recipientName: String) : Mode
+        class New(
+            override val recipient: UUID,
+            override val recipientName: String,
+            val message: String,
+        ) : Mode
 
         class Edit(val gift: Gift, val lockToken: UUID) : Mode {
             override val recipient get() = gift.recipient
@@ -97,8 +101,8 @@ object GiftEditor {
     }
 
     /** Opens an empty editor for a new gift; must run on the player's thread. */
-    fun openNew(player: Player, recipient: UUID, recipientName: String, anonymous: Boolean) {
-        val holder = Holder(Mode.New(recipient, recipientName), anonymous, player.language())
+    fun openNew(player: Player, recipient: UUID, recipientName: String, anonymous: Boolean, message: String) {
+        val holder = Holder(Mode.New(recipient, recipientName, message), anonymous, player.language())
         holder.renderButtons()
         player.openInventory(holder.view)
     }
@@ -134,7 +138,8 @@ object GiftEditor {
             }
             // Not opened: release the lock by saving the unchanged contents.
             if (!opened) {
-                rpcCall { giftRpc.saveEdit(giftId, result.lockToken, result.gift.items, result.gift.anonymous) }
+                val gift = result.gift
+                rpcCall { giftRpc.saveEdit(giftId, result.lockToken, gift.items, gift.anonymous, gift.message) }
             }
         }
     }
@@ -150,7 +155,11 @@ object GiftEditor {
         when (val mode = holder.mode) {
             is Mode.New -> {
                 if (holder.closeAction == CloseAction.SEND) {
-                    plugin.launch { GiftService.send(player, mode.recipient, mode.recipientName, items, holder.anonymous, location) }
+                    plugin.launch {
+                        GiftService.send(
+                            player, mode.recipient, mode.recipientName, items, holder.anonymous, mode.message, location,
+                        )
+                    }
                 } else {
                     ItemReturn.give(player, items)
                     if (holder.closeAction == CloseAction.BACK) GiftMenus.openMain(player)
@@ -209,7 +218,7 @@ object GiftEditor {
             rpcCall { giftRpc.withdraw(mode.gift.id, mode.lockToken) }
             false
         } else {
-            val outcome = rpcCall { giftRpc.saveEdit(mode.gift.id, mode.lockToken, bytes, anonymous) }
+            val outcome = rpcCall { giftRpc.saveEdit(mode.gift.id, mode.lockToken, bytes, anonymous, mode.gift.message) }
             outcome is RpcOutcome.Ok && outcome.value is SaveGiftResult.Saved
         }
         if (!saved) {

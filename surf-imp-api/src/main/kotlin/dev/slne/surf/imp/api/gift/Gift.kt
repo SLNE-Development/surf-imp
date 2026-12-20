@@ -22,8 +22,12 @@ class Gift(
     /** Whether the recipient does not see who sent the gift. */
     val anonymous: Boolean,
     val createdAt: @Contextual Instant,
-    /** When the recipient collected the gift; null while it is open and the sender may still change it. */
+    /** When the recipient collected the gift package; null while it is open and the sender may still change it. */
     val collectedAt: @Contextual Instant?,
+    /** The sender's message, handed to the recipient as a book; empty for none. */
+    val message: String = "",
+    /** When the recipient unwrapped the collected package; null before that. */
+    val openedAt: @Contextual Instant? = null,
 ) {
     val collected get() = collectedAt != null
 

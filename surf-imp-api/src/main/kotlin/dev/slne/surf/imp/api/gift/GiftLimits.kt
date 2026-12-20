@@ -11,6 +11,9 @@ object GiftLimits {
      */
     const val MAX_ITEM_BYTES = 60_000
 
+    /** Longest message a sender can add to a gift. */
+    const val MAX_MESSAGE_LENGTH = 500
+
     /** Longest Minecraft player name. */
     const val MAX_NAME_LENGTH = 16
 

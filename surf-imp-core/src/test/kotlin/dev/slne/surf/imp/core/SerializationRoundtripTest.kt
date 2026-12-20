@@ -9,6 +9,7 @@ import dev.slne.surf.imp.api.gift.ReceivedGift
 import dev.slne.surf.imp.api.result.BeginEditResult
 import dev.slne.surf.imp.api.result.CollectGiftResult
 import dev.slne.surf.imp.api.result.CreateGiftResult
+import dev.slne.surf.imp.api.result.OpenGiftResult
 import dev.slne.surf.imp.api.result.SaveGiftResult
 import dev.slne.surf.imp.api.result.WithdrawGiftResult
 import kotlinx.serialization.ExperimentalSerializationApi
@@ -50,6 +51,8 @@ class SerializationRoundtripTest {
         anonymous = true,
         createdAt = Instant.parse("2026-12-01T10:00:00Z"),
         collectedAt = null,
+        message = "Frohes Fest",
+        openedAt = null,
     )
 
     private val schedule = CollectSchedule(Instant.parse("2026-12-24T17:00:00Z"), open = false)
@@ -66,6 +69,7 @@ class SerializationRoundtripTest {
         assertEquals(true, result.anonymous)
         assertEquals(gift.createdAt, result.createdAt)
         assertNull(result.collectedAt)
+        assertEquals("Frohes Fest", result.message)
     }
 
     @Test
@@ -106,13 +110,23 @@ class SerializationRoundtripTest {
     }
 
     @Test
-    fun `collect result keeps items and sender`() {
+    fun `collect result keeps the sender`() {
         val result = assertIs<CollectGiftResult.Success>(
-            roundtrip<CollectGiftResult>(CollectGiftResult.Success(items, null, sender, "Bob")),
+            roundtrip<CollectGiftResult>(CollectGiftResult.Success(null, sender, "Bob")),
         )
-        assertContentEquals(items, result.items)
         assertNull(result.senderName)
         assertEquals(sender, result.sender)
         assertEquals(CollectGiftResult.NotOpen, roundtrip<CollectGiftResult>(CollectGiftResult.NotOpen))
+    }
+
+    @Test
+    fun `package contents`() {
+        val result = assertIs<OpenGiftResult.Success>(
+            roundtrip<OpenGiftResult>(OpenGiftResult.Success(items, null, "Frohes Fest")),
+        )
+        assertContentEquals(items, result.items)
+        assertNull(result.senderName)
+        assertEquals("Frohes Fest", result.message)
+        assertEquals(OpenGiftResult.NotFound, roundtrip<OpenGiftResult>(OpenGiftResult.NotFound))
     }
 }

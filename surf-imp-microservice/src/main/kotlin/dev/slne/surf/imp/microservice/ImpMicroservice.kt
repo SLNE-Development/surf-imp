@@ -26,7 +26,8 @@ class ImpMicroservice : Microservice() {
     val rabbitApi = ServerRabbitMQApi.create("surf-imp", dataPath)
 
     override suspend fun onBootstrap(args: List<String>) {
-        suspendTransaction { SchemaUtils.create(GiftsTable, SettingsTable) }
+        // Also adds columns that are new since the tables were first created.
+        suspendTransaction { SchemaUtils.createMissingTablesAndColumns(GiftsTable, SettingsTable) }
 
         val clock = ImpClock()
         val schedule = ScheduleRpcServiceImpl(clock)

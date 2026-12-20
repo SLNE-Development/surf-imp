@@ -5,6 +5,7 @@ import dev.slne.surf.api.core.util.logger
 import dev.slne.surf.imp.api.gift.Gift
 import dev.slne.surf.imp.api.gift.GiftLimits
 import dev.slne.surf.imp.api.gift.ReceivedGift
+import dev.slne.surf.imp.api.result.BeginEditResult
 import dev.slne.surf.imp.api.result.CollectGiftResult
 import dev.slne.surf.imp.api.result.CreateGiftResult
 import dev.slne.surf.imp.api.result.SaveGiftResult
@@ -13,6 +14,8 @@ import dev.slne.surf.imp.core.client.rpc.RpcOutcome
 import dev.slne.surf.imp.core.client.rpc.giftRpc
 import dev.slne.surf.imp.core.client.rpc.rpcCall
 import dev.slne.surf.imp.core.client.rpc.scheduleRpc
+import dev.slne.surf.imp.paper.config.ImpConfig
+import dev.slne.surf.imp.paper.i18n.language
 import dev.slne.surf.imp.paper.i18n.sendTranslated
 import dev.slne.surf.imp.paper.plugin
 import kotlinx.coroutines.withContext
@@ -37,6 +40,7 @@ object GiftService {
         recipientName: String,
         items: List<ItemStack>,
         anonymous: Boolean,
+        message: String,
         fallback: Location,
     ) {
         val bytes = GiftItems.encode(items)
@@ -45,7 +49,7 @@ object GiftService {
             return ItemReturn.giveLater(player, items, fallback)
         }
 
-        val outcome = rpcCall { giftRpc.create(player.uniqueId, player.name, recipient, recipientName, bytes, anonymous) }
+        val outcome = rpcCall { giftRpc.create(player.uniqueId, player.name, recipient, recipientName, bytes, anonymous, message) }
         if (outcome !is RpcOutcome.Ok) {
             player.sendTranslated("imp.common.unavailable")
             return ItemReturn.giveLater(player, items, fallback)
@@ -97,7 +101,7 @@ object GiftService {
             return withdraw(player, gift, lockToken, everything, fallback)
         }
 
-        val outcome = rpcCall { giftRpc.saveEdit(gift.id, lockToken, bytes, anonymous) }
+        val outcome = rpcCall { giftRpc.saveEdit(gift.id, lockToken, bytes, anonymous, gift.message) }
         if (outcome !is RpcOutcome.Ok) {
             // The stored gift keeps its old items, locked until the lock runs out; the player gets back what was
             // in the editor. Logged so staff can check this gift by hand.
@@ -144,14 +148,38 @@ object GiftService {
         ItemReturn.giveLater(player, items, fallback)
     }
 
+    /** Replaces the message of the open gift [giftId] of [player], locking it only for this change. */
+    suspend fun saveMessage(player: Player, giftId: ULong, message: String) {
+        val begin = rpcCall { giftRpc.beginEdit(giftId, player.uniqueId) }
+        if (begin !is RpcOutcome.Ok) return player.sendTranslated("imp.common.unavailable")
+        val locked = when (val result = begin.value) {
+            is BeginEditResult.Success -> result
+            BeginEditResult.Busy -> return player.sendTranslated("imp.gift.busy")
+            BeginEditResult.AlreadyCollected, BeginEditResult.NotFound -> return player.sendTranslated("imp.gift.gone")
+        }
+        val gift = locked.gift
+        val saved = rpcCall { giftRpc.saveEdit(giftId, locked.lockToken, gift.items, gift.anonymous, message) }
+        if (saved is RpcOutcome.Ok && saved.value is SaveGiftResult.Saved) {
+            player.sendTranslated("imp.gift.message-saved", "recipient" to gift.recipientName)
+        } else {
+            player.sendTranslated("imp.common.unavailable")
+        }
+    }
+
     /**
-     * Collects [gift] for [player] if everything fits into the inventory. The microservice marks it collected
-     * before the items are handed out, so it can never be collected twice.
+     * Hands [player] the package of [gift] if it fits into the inventory. The microservice marks the gift
+     * collected before the package is handed out, so there is never a second one.
      */
     suspend fun collect(player: Player, gift: ReceivedGift) {
         if (!player.isOnline) return
-        val fits = withContext(plugin.entityDispatcher(player)) {
-            InventorySpace.fits(player.inventory.storageContents, GiftItems.decode(gift.items))
+        // Built first: without the Nexo item the gift must stay uncollected.
+        val (item, fits) = withContext(plugin.entityDispatcher(player)) {
+            val item = GiftPackage.create(player.language(), gift.id, player.uniqueId, player.name, gift.senderName)
+            item to (item != null && InventorySpace.fits(player.inventory.storageContents, listOf(item)))
+        }
+        if (item == null) {
+            log.atSevere().log("Nexo item '%s' of the config does not exist", ImpConfig.getConfig().packageItemId)
+            return player.sendTranslated("imp.common.error")
         }
         if (!fits) return player.sendTranslated("imp.collect.no-space")
 
@@ -159,14 +187,8 @@ object GiftService {
         if (outcome !is RpcOutcome.Ok) return player.sendTranslated("imp.common.unavailable")
         when (val result = outcome.value) {
             is CollectGiftResult.Success -> {
-                // The stored items count, even if the sender changed them since the list was loaded.
-                ItemReturn.giveLater(player, GiftItems.decode(result.items), player.location)
-                val sender = result.senderName
-                if (sender == null) {
-                    player.sendTranslated("imp.collect.success-anonymous")
-                } else {
-                    player.sendTranslated("imp.collect.success", "sender" to sender)
-                }
+                ItemReturn.giveLater(player, listOf(item), player.location)
+                player.sendTranslated("imp.collect.success")
                 GiftNotifier.collected(result.sender, result.recipientName)
             }
             CollectGiftResult.NotOpen -> player.sendTranslated("imp.collect.not-open")

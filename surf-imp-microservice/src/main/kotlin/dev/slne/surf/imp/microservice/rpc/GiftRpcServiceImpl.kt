@@ -7,6 +7,7 @@ import dev.slne.surf.imp.api.gift.ReceivedGift
 import dev.slne.surf.imp.api.result.BeginEditResult
 import dev.slne.surf.imp.api.result.CollectGiftResult
 import dev.slne.surf.imp.api.result.CreateGiftResult
+import dev.slne.surf.imp.api.result.OpenGiftResult
 import dev.slne.surf.imp.api.result.SaveGiftResult
 import dev.slne.surf.imp.api.result.WithdrawGiftResult
 import dev.slne.surf.imp.core.rpc.GiftRpcService
@@ -45,12 +46,16 @@ class GiftRpcServiceImpl(private val clock: ImpClock, private val schedule: Sche
         recipientName: String,
         items: ByteArray,
         anonymous: Boolean,
+        message: String,
     ): CreateGiftResult {
         GiftRules.checkCreate(sender, senderName, recipient, recipientName, items)?.let { return it }
         return GiftWriteLock.withLock {
             suspendTransaction {
                 if (GiftRepository.exists(sender, recipient)) return@suspendTransaction CreateGiftResult.AlreadyGifted
-                CreateGiftResult.Success(GiftRepository.insert(sender, senderName, recipient, recipientName, items, anonymous))
+                val gift = GiftRepository.insert(
+                    sender, senderName, recipient, recipientName, items, anonymous, GiftRules.normalizeMessage(message),
+                )
+                CreateGiftResult.Success(gift)
             }
         }
     }
@@ -78,7 +83,13 @@ class GiftRpcServiceImpl(private val clock: ImpClock, private val schedule: Sche
         }
     }
 
-    override suspend fun saveEdit(giftId: ULong, lockToken: UUID, items: ByteArray, anonymous: Boolean): SaveGiftResult =
+    override suspend fun saveEdit(
+        giftId: ULong,
+        lockToken: UUID,
+        items: ByteArray,
+        anonymous: Boolean,
+        message: String,
+    ): SaveGiftResult =
         GiftWriteLock.withLock {
             suspendTransaction {
                 val (gift, lock) = GiftRepository.findWithLock(giftId) ?: return@suspendTransaction SaveGiftResult.LockLost
@@ -89,7 +100,7 @@ class GiftRpcServiceImpl(private val clock: ImpClock, private val schedule: Sche
                     null -> Unit
                 }
 
-                GiftRepository.updateContent(giftId, items, anonymous)
+                GiftRepository.updateContent(giftId, items, anonymous, GiftRules.normalizeMessage(message))
                 val saved = GiftRepository.findWithLock(giftId)?.first ?: return@suspendTransaction SaveGiftResult.LockLost
                 SaveGiftResult.Saved(saved)
             }
@@ -115,7 +126,6 @@ class GiftRpcServiceImpl(private val clock: ImpClock, private val schedule: Sche
                 if (!GiftRepository.markCollected(giftId, now)) return@suspendTransaction CollectGiftResult.NotFound
 
                 CollectGiftResult.Success(
-                    items = gift.items,
                     senderName = gift.senderName.takeUnless { gift.anonymous },
                     sender = gift.sender,
                     recipientName = gift.recipientName,
@@ -123,4 +133,20 @@ class GiftRpcServiceImpl(private val clock: ImpClock, private val schedule: Sche
             }
         }
     }
+
+    override suspend fun findPackage(giftId: ULong, recipient: UUID): OpenGiftResult = suspendTransaction {
+        val gift = GiftRepository.findWithLock(giftId)?.first
+        if (gift == null || !GiftRules.canUnwrap(gift, recipient)) OpenGiftResult.NotFound else gift.toContents()
+    }
+
+    override suspend fun openPackage(giftId: ULong, recipient: UUID): OpenGiftResult = GiftWriteLock.withLock {
+        suspendTransaction {
+            val gift = GiftRepository.findWithLock(giftId)?.first
+            if (gift == null || !GiftRules.canUnwrap(gift, recipient)) return@suspendTransaction OpenGiftResult.NotFound
+            if (!GiftRepository.markOpened(giftId, clock.now())) return@suspendTransaction OpenGiftResult.NotFound
+            gift.toContents()
+        }
+    }
+
+    private fun Gift.toContents() = OpenGiftResult.Success(items, senderName.takeUnless { anonymous }, message)
 }

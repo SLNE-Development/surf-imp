@@ -5,6 +5,7 @@ package dev.slne.surf.imp.paper.gui
 import com.github.shynixn.mccoroutine.folia.entityDispatcher
 import com.github.shynixn.mccoroutine.folia.launch
 import dev.slne.surf.api.paper.dialog.base
+import dev.slne.surf.api.paper.dialog.builder.DialogInputBuilder
 import dev.slne.surf.api.paper.dialog.dialog
 import dev.slne.surf.api.paper.dialog.type
 import dev.slne.surf.imp.api.gift.CollectSchedule
@@ -38,6 +39,7 @@ object GiftMenus {
 
     private const val NAME_KEY = "name"
     private const val ANONYMOUS_KEY = "anonymous"
+    private const val MESSAGE_KEY = "message"
 
     /** Loads the player's overview from the microservice and shows the main menu. */
     fun openMain(player: Player) = loadAndShow(player, { giftRpc.overview(player.uniqueId) }) { language, overview ->
@@ -111,7 +113,13 @@ object GiftMenus {
     }
 
     /** Asks for the recipient's name and whether the gift is anonymous, then opens the editor. */
-    private fun recipientDialog(language: String, error: Component? = null, name: String = "", anonymous: Boolean = false): Dialog = dialog {
+    private fun recipientDialog(
+        language: String,
+        error: Component? = null,
+        name: String = "",
+        anonymous: Boolean = false,
+        message: String = "",
+    ): Dialog = dialog {
         base {
             title { append(translate(language, "imp.dialog.recipient.title")) }
             body {
@@ -128,6 +136,7 @@ object GiftMenus {
                     label { append(translate(language, "imp.dialog.recipient.anonymous")) }
                     initial(anonymous)
                 }
+                text(MESSAGE_KEY) { messageInput(language, message) }
             }
         }
         type {
@@ -138,7 +147,8 @@ object GiftMenus {
                         customPlayerClick { response, player ->
                             val input = response.getText(NAME_KEY).orEmpty().trim()
                             val isAnonymous = response.getBoolean(ANONYMOUS_KEY) ?: false
-                            chooseRecipient(player, language, input, isAnonymous)
+                            val message = response.getText(MESSAGE_KEY).orEmpty().trim()
+                            chooseRecipient(player, language, input, isAnonymous, message)
                         }
                     }
                 }
@@ -151,9 +161,9 @@ object GiftMenus {
     }
 
     /** Checks the typed recipient; shows the dialog again with the problem, or opens the editor. */
-    private fun chooseRecipient(player: Player, language: String, input: String, anonymous: Boolean) {
+    private fun chooseRecipient(player: Player, language: String, input: String, anonymous: Boolean, message: String) {
         fun retry(key: String, name: String = input) = player.showDialog(
-            recipientDialog(language, translate(language, key, "name" to name), input, anonymous),
+            recipientDialog(language, translate(language, key, "name" to name), input, anonymous, message),
         )
 
         val target = findPlayer(input) ?: return retry("imp.dialog.recipient.unknown")
@@ -169,7 +179,7 @@ object GiftMenus {
                     retry("imp.dialog.recipient.already-gifted", targetName)
                 } else {
                     player.closeDialog()
-                    GiftEditor.openNew(player, target.uniqueId, targetName, anonymous)
+                    GiftEditor.openNew(player, target.uniqueId, targetName, anonymous, message)
                 }
             }
         }
@@ -214,8 +224,7 @@ object GiftMenus {
                                     player.sendTranslated("imp.gift.already-collected", "recipient" to gift.recipientName)
                                     openSent(player)
                                 } else {
-                                    player.closeDialog()
-                                    GiftEditor.openEdit(player, gift.id)
+                                    player.showDialog(giftDialog(language, gift))
                                 }
                             }
                         }
@@ -232,6 +241,73 @@ object GiftMenus {
                         label { append(translate(language, "imp.dialog.back")) }
                         action { playerCallback { player -> openMain(player) } }
                     }
+                }
+            }
+        }
+    }
+
+    /** The text field for the sender's message. */
+    private fun DialogInputBuilder.TextDialogInput.messageInput(language: String, message: String) {
+        label { append(translate(language, "imp.dialog.message.label")) }
+        initial(message)
+        maxLength(GiftLimits.MAX_MESSAGE_LENGTH)
+        multiline(maxLines = 12, height = 100)
+        width(300)
+    }
+
+    /** What to change about an open gift: its contents or its message. */
+    private fun giftDialog(language: String, gift: Gift): Dialog = dialog {
+        base {
+            title { append(translate(language, "imp.dialog.gift.title", "recipient" to gift.recipientName)) }
+        }
+        type {
+            multiAction {
+                columns(1)
+                action {
+                    label { append(translate(language, "imp.dialog.gift.contents")) }
+                    action {
+                        playerCallback { player ->
+                            player.closeDialog()
+                            GiftEditor.openEdit(player, gift.id)
+                        }
+                    }
+                }
+                action {
+                    label { append(translate(language, "imp.dialog.gift.message")) }
+                    action { playerCallback { player -> player.showDialog(messageDialog(language, gift)) } }
+                }
+                exitAction {
+                    label { append(translate(language, "imp.dialog.back")) }
+                    action { playerCallback { player -> openSent(player) } }
+                }
+            }
+        }
+    }
+
+    private fun messageDialog(language: String, gift: Gift): Dialog = dialog {
+        base {
+            title { append(translate(language, "imp.dialog.message.title", "recipient" to gift.recipientName)) }
+            input {
+                text(MESSAGE_KEY) { messageInput(language, gift.message) }
+            }
+        }
+        type {
+            confirmation {
+                yes {
+                    label { append(translate(language, "imp.dialog.message.save")) }
+                    action {
+                        customPlayerClick { response, player ->
+                            val message = response.getText(MESSAGE_KEY).orEmpty().trim()
+                            plugin.launch {
+                                GiftService.saveMessage(player, gift.id, message)
+                                if (player.isOnline) openSent(player)
+                            }
+                        }
+                    }
+                }
+                no {
+                    label { append(translate(language, "imp.dialog.back")) }
+                    action { playerCallback { player -> openSent(player) } }
                 }
             }
         }

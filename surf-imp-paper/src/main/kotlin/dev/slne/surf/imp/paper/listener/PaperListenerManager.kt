@@ -7,6 +7,7 @@ object PaperListenerManager {
 
     fun registerAll() {
         GiftEditorListener.register()
+        GiftPackageListener.register()
         NpcInteractListener.register()
         PlayerJoinListener.register()
     }

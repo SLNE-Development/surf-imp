@@ -8,14 +8,13 @@ import java.util.UUID
 @Serializable
 sealed interface CollectGiftResult {
     /**
-     * The gift is marked collected; hand out [items].
+     * The gift is marked collected; hand out its package.
      *
      * @property senderName null for an anonymous gift
      * @property sender only for telling the sender, never to be shown to the recipient
      */
     @Serializable
     class Success(
-        val items: ByteArray,
         val senderName: String?,
         val sender: @Contextual UUID,
         val recipientName: String,

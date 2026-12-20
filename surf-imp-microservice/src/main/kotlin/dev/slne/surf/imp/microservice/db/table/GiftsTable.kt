@@ -29,6 +29,12 @@ object GiftsTable : AuditableLongIdTable("imp_gifts") {
     /** When the recipient collected the gift; null while it is open and the sender may still change it. */
     val collectedAt = timestamp("collected_at").nullable()
 
+    /** The sender's message; empty for none. */
+    val message = varchar("message", GiftLimits.MAX_MESSAGE_LENGTH).default("")
+
+    /** When the recipient unwrapped the package; null before that. */
+    val openedAt = timestamp("opened_at").nullable()
+
     init {
         uniqueIndex("imp_gifts_sender_recipient_uq", sender, recipient)
     }

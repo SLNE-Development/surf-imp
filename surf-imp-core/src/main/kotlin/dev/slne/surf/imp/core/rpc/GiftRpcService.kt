@@ -6,6 +6,7 @@ import dev.slne.surf.imp.api.gift.ReceivedGift
 import dev.slne.surf.imp.api.result.BeginEditResult
 import dev.slne.surf.imp.api.result.CollectGiftResult
 import dev.slne.surf.imp.api.result.CreateGiftResult
+import dev.slne.surf.imp.api.result.OpenGiftResult
 import dev.slne.surf.imp.api.result.SaveGiftResult
 import dev.slne.surf.imp.api.result.WithdrawGiftResult
 import dev.slne.surf.rabbitmq.api.rpc.RpcService
@@ -46,6 +47,7 @@ interface GiftRpcService {
         recipientName: String,
         items: ByteArray,
         anonymous: Boolean,
+        message: String,
     ): CreateGiftResult
 
     /**
@@ -60,16 +62,28 @@ interface GiftRpcService {
     suspend fun refreshEdit(giftId: ULong, lockToken: UUID): Boolean
 
     /** Saves the contents of a locked gift and releases the lock. */
-    suspend fun saveEdit(giftId: ULong, lockToken: UUID, items: ByteArray, anonymous: Boolean): SaveGiftResult
+    suspend fun saveEdit(
+        giftId: ULong,
+        lockToken: UUID,
+        items: ByteArray,
+        anonymous: Boolean,
+        message: String,
+    ): SaveGiftResult
 
     /** Deletes a locked gift; the plugin gives the items in the editor back. */
     suspend fun withdraw(giftId: ULong, lockToken: UUID): WithdrawGiftResult
 
     /**
-     * Marks an open gift of [recipient] as collected and returns its items. A gift is collected at most once.
+     * Marks an open gift of [recipient] as collected, so its package can be handed out. A gift is collected at most once.
      *
      * @return [CollectGiftResult.NotOpen] before the collect date, [CollectGiftResult.Busy] while the sender
      * edits it
      */
     suspend fun collect(giftId: ULong, recipient: UUID): CollectGiftResult
+
+    /** The contents of a collected, not yet unwrapped package of [recipient], without unwrapping it. */
+    suspend fun findPackage(giftId: ULong, recipient: UUID): OpenGiftResult
+
+    /** Unwraps the package of [recipient] and returns its contents. A package is unwrapped at most once. */
+    suspend fun openPackage(giftId: ULong, recipient: UUID): OpenGiftResult
 }

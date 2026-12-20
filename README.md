@@ -1,20 +1,26 @@
 # surf-imp
 
 Secret Santa ("Wichteln") for the network. Players talk to the imp NPC, pack a gift for another player and
-choose whether their name is shown. From the collect date on, recipients are told about their gifts and
-unwrap them at the imp NPC.
+choose whether their name is shown. From the collect date on, recipients are told about their gifts, collect
+them as a gift package at the imp NPC and unwrap it with a right click.
 
 ## How it works for players
 
 Clicking the imp NPC opens a menu:
 
-- **New gift** – enter the recipient's name (they must have played on this server before) and whether the
-  gift is anonymous. An editor opens: put up to 35 stacks into the framed field, toggle *Anonymous* if you
+- **New gift** – enter the recipient's name (they must have played on this server before), whether the gift is
+  anonymous and, if you like, a message. An editor opens: put up to 35 stacks into the framed field, toggle *Anonymous* if you
   like and click *Send* twice. *Cancel* or closing the editor gives the items back.
-- **My gifts** – every gift you sent. An open gift can be edited (closing the editor saves it, an emptied
-  gift is withdrawn) or withdrawn (items come back). Once collected, a gift can no longer be changed.
-- **Collect gifts** – from the collect date on: the gifts waiting for you, one click unwraps one if it fits
-  into your inventory.
+- **My gifts** – every gift you sent. For an open gift you can edit the message or the contents (closing the
+  editor saves it, an emptied gift is withdrawn) or withdraw it (items come back). Once collected, a gift can no longer be changed.
+- **Collect gifts** – from the collect date on: the gifts waiting for you, one click hands you the gift
+  package (a Nexo item). Right-click it to unwrap the items and, if the sender wrote a message, a book with it.
+
+The message has up to 500 characters. The book starts with a title page naming sender and recipient; an
+anonymous sender stays hidden on the package and in the book.
+
+A package is bound to its recipient's UUID; nobody else can unwrap it. It holds no items itself and
+is handed out only once: a lost package is gone, together with its contents.
 
 Each player can give every other player exactly one gift. When the collect date is reached, online
 recipients get a message ("You received a Secret Santa gift – from X / from an anonymous imp"); everyone
@@ -48,22 +54,84 @@ Requirements: JDK 25, MariaDB or PostgreSQL, RabbitMQ.
    ```
    Tables are created on startup.
 3. Start the test server: `./gradlew :surf-imp-paper:runServer`. It needs surf-api-paper-server,
-   surf-rabbitmq-paper, surf-core-paper, surf-npc-paper, CommandAPI and LuckPerms in
+   surf-rabbitmq-paper, surf-core-paper, surf-npc-paper, Nexo, CommandAPI and LuckPerms in
    `surf-imp-paper/run/plugins`. Enter the RabbitMQ credentials in the plugin's `rabbitmq.yml`.
 
 `run/` is git-ignored; credentials never belong in the repository.
 
-## Deployment
+## Setup guide
 
-- **Microservice**: `surf-imp-microservice/Dockerfile` (regenerate with
-  `./gradlew :surf-imp-microservice:generateMicroserviceDockerfile`, do not edit by hand). Build context is
-  the repository root. The service reads its config from `/app/config`, so mount `database.yml` and
-  `rabbitmq.yml` there as secret files. Never run more than one replica: writes are serialized in memory.
-- **Plugin**: `./gradlew :surf-imp-paper:build`, then put the jar on every server that should have an imp.
-- **NPC**: create the NPC with surf-npc (`/npc create`, name, skin and position via `/npc edit`), then link
-  it with `/imp npc <npc>`. The link is a property on the NPC, so it survives restarts as long as surf-npc
-  keeps the NPC. Any number of NPCs can be linked.
-- **Collect date**: `/imp date 2026-12-24T18:00` (Europe/Berlin), valid for the whole network.
+### 1. Requirements
+
+- Paper server with surf-api-paper-server, surf-core-paper, surf-npc-paper, surf-rabbitmq-paper, CommandAPI,
+  LuckPerms and [Nexo](https://nexomc.com) (paid plugin). Without Nexo the plugin does not load.
+- MariaDB or PostgreSQL and RabbitMQ.
+
+### 2. Build
+
+```sh
+./gradlew build :surf-imp-microservice:shadowJar
+```
+
+- Plugin: `surf-imp-paper/build/libs/surf-imp-paper-<version>-all.jar`
+- Microservice: `surf-imp-microservice/build/libs/surf-imp-microservice-<version>-all.jar`
+
+Always update both together: they talk to each other over an interface that changes between versions.
+
+### 3. Microservice
+
+Run the jar (`java -jar …`, config in `./config`) or build the image from the repository root with
+`docker build -f surf-imp-microservice/Dockerfile .` (config in `/app/config`). Fill in `database.yml` and
+`rabbitmq.yml` and mount them as secret files. Missing tables and columns are created on startup.
+
+Never run more than one instance: writes are serialized in memory.
+
+The Dockerfile is generated (`./gradlew :surf-imp-microservice:generateMicroserviceDockerfile`), do not edit it
+by hand.
+
+### 4. Plugin
+
+1. Put the jar into `plugins/` of every server that should have an imp.
+2. Start the server once. It creates `plugins/surf-imp-paper/`.
+3. Enter the RabbitMQ credentials in `plugins/surf-imp-paper/rabbitmq.yml` and restart.
+
+### 5. Gift package
+
+1. Create a Nexo item, for example in `plugins/Nexo/items/wichteln.yml`:
+   ```yaml
+   wichtel_geschenk:
+     itemname: "Wichtelgeschenk"
+     material: PAPER
+     # add a Pack section for your own texture or model, see the Nexo documentation
+   ```
+   Any existing Nexo item works too, for example `arm_chair` of the Nexo defaults for testing.
+2. Put its ID into `plugins/surf-imp-paper/config.yml`:
+   ```yaml
+   package-item-id: wichtel_geschenk
+   ```
+3. Restart the server; the config is only read on startup.
+
+The configured item only gives the package its look: name and lore are replaced by the plugin. If the ID does
+not exist, gifts cannot be collected (they stay stored) and the console logs an error. Packages that were
+handed out earlier keep working after the ID changes.
+
+### 6. Imp NPC
+
+1. Create the NPC with surf-npc (`/npc create`, name, skin and position via `/npc edit`).
+2. Link it with `/imp npc <npc>`. The link is a property on the NPC, so it survives restarts as long as surf-npc
+   keeps the NPC. Any number of NPCs can be linked.
+
+### 7. Collect date
+
+Set it with `/imp date 2026-12-24T18:00` (Europe/Berlin); it applies to the whole network. A date in the past
+opens collecting right away, which is handy for testing.
+
+### 8. Check
+
+1. `/imp info` shows the collect date and the linked NPC.
+2. With two accounts: send a gift with a message from the first one.
+3. With the second one: collect the package at the NPC, then right-click it. The items and the book arrive and
+   nothing is placed in the world.
 
 ## Commands
 

@@ -6,6 +6,10 @@ plugins {
     id("dev.slne.surf.microservice")
 }
 
+repositories {
+    maven("https://repo.nexomc.com/releases")
+}
+
 surfMicroservice {
     withRabbitModule(RabbitModule.CLIENT_API)
 }
@@ -21,6 +25,8 @@ surfPaperPluginApi {
         registerRequired("surf-core-paper")
         // The imp NPC that opens the menu
         registerRequired("surf-npc-paper")
+        // The gift package is a Nexo item
+        registerRequired("Nexo")
     }
 
     authors.addAll(listOf("Timonso"))
@@ -30,6 +36,7 @@ dependencies {
     api(projects.surfImpCore.surfImpCoreClient)
     compileOnly("dev.slne.surf.npc:surf-npc-api:1.6.11")
     compileOnly(libs.surf.core.api.paper)
+    compileOnly("com.nexomc:nexo:1.30.2")
 
     testImplementation(libs.surf.core.i18n)
 }
