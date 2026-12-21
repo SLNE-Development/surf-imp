@@ -60,14 +60,20 @@ fun anonymousIcon(language: String, anonymous: Boolean): ItemStack =
     }
 
 /** The recipient's head with how the editor works. */
-fun recipientIcon(language: String, recipient: UUID, recipientName: String): ItemStack = buildItem(Material.PLAYER_HEAD) {
+fun recipientIcon(language: String, recipient: UUID, recipientName: String, edit: Boolean): ItemStack = buildItem(Material.PLAYER_HEAD) {
     editMeta(SkullMeta::class.java) { it.owningPlayer = Bukkit.getOfflinePlayer(recipient) }
     displayName { append(translate(language, "$KEY.recipient.name", "recipient" to recipientName)) }
     buildLore {
         emptyLine()
         line { append(translate(language, "$KEY.recipient.description-1")) }
         line { append(translate(language, "$KEY.recipient.description-2")) }
+        if (edit) line { append(translate(language, "$KEY.recipient.description-stored")) }
         emptyLine()
     }
 }
 
+/** A stored stack that is taken out with the next save. */
+fun markedForRemoval(language: String, item: ItemStack): ItemStack = item.clone().apply {
+    val lore = lore().orEmpty()
+    lore(lore + translate(language, "$KEY.marked"))
+}

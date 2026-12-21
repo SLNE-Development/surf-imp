@@ -16,6 +16,9 @@ surfMicroservice {
 
 dependencies {
     implementation(projects.surfImpCore)
+
+    // Throwaway database for the service tests
+    testImplementation("org.testcontainers:postgresql:1.21.4")
 }
 
 sourceSets.test {

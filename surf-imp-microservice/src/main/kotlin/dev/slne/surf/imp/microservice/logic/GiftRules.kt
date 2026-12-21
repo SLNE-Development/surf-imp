@@ -49,6 +49,5 @@ object GiftRules {
     fun toReceived(gift: Gift) = ReceivedGift(
         id = gift.id,
         senderName = gift.senderName.takeUnless { gift.anonymous },
-        items = gift.items,
     )
 }

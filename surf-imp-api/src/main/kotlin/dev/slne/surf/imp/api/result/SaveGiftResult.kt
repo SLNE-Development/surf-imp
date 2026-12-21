@@ -1,6 +1,5 @@
 package dev.slne.surf.imp.api.result
 
-import dev.slne.surf.imp.api.gift.Gift
 import kotlinx.serialization.Serializable
 
 /** Outcome of saving an edited gift. On anything but [Saved] the stored gift is unchanged. */
@@ -8,7 +7,7 @@ import kotlinx.serialization.Serializable
 sealed interface SaveGiftResult {
     /** The gift was saved and its lock released. */
     @Serializable
-    data class Saved(val gift: Gift) : SaveGiftResult
+    data object Saved : SaveGiftResult
 
     /** The lock token is not (or no longer) the gift's lock, or the gift is gone. */
     @Serializable

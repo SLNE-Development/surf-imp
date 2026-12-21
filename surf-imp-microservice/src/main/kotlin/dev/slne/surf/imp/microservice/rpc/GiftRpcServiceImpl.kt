@@ -12,6 +12,8 @@ import dev.slne.surf.imp.api.result.SaveGiftResult
 import dev.slne.surf.imp.api.result.WithdrawGiftResult
 import dev.slne.surf.imp.core.rpc.GiftRpcService
 import dev.slne.surf.imp.microservice.db.repository.GiftRepository
+import dev.slne.surf.imp.microservice.db.repository.OperationRepository
+import dev.slne.surf.imp.microservice.db.repository.OperationRepository.Record
 import dev.slne.surf.imp.microservice.logic.GiftRules
 import dev.slne.surf.imp.microservice.logic.GiftRules.ContentProblem
 import dev.slne.surf.imp.microservice.logic.ImpClock
@@ -25,38 +27,64 @@ class GiftRpcServiceImpl(private val clock: ImpClock, private val schedule: Sche
 
     override suspend fun overview(player: UUID): GiftOverview {
         val schedule = schedule.getSchedule()
-        val received = if (schedule.open) collectableNow(player) else emptyList()
-        return GiftOverview(GiftRepository.findBySender(player), received, schedule)
+        val received = if (schedule.open) GiftRepository.countOpenForRecipient(player) else 0
+        return GiftOverview(GiftRepository.countBySender(player).toInt(), received.toInt(), schedule)
     }
 
     override suspend fun findSent(sender: UUID): List<Gift> = GiftRepository.findBySender(sender)
 
     override suspend fun findCollectable(recipient: UUID): List<ReceivedGift> =
-        if (schedule.isOpen()) collectableNow(recipient) else emptyList()
-
-    private suspend fun collectableNow(recipient: UUID) =
-        GiftRepository.findOpenForRecipient(recipient).map(GiftRules::toReceived)
+        if (schedule.isOpen()) {
+            GiftRepository.findOpenForRecipient(recipient).map(GiftRules::toReceived)
+        } else {
+            emptyList()
+        }
 
     override suspend fun hasGifted(sender: UUID, recipient: UUID): Boolean = GiftRepository.exists(sender, recipient)
 
     override suspend fun create(
+        operationId: UUID,
         sender: UUID,
         senderName: String,
         recipient: UUID,
         recipientName: String,
         items: ByteArray,
+        itemCount: Int,
         anonymous: Boolean,
         message: String,
-    ): CreateGiftResult {
-        GiftRules.checkCreate(sender, senderName, recipient, recipientName, items)?.let { return it }
-        return GiftWriteLock.withLock {
-            suspendTransaction {
-                if (GiftRepository.exists(sender, recipient)) return@suspendTransaction CreateGiftResult.AlreadyGifted
-                val gift = GiftRepository.insert(
-                    sender, senderName, recipient, recipientName, items, anonymous, GiftRules.normalizeMessage(message),
-                )
-                CreateGiftResult.Success(gift)
+    ): CreateGiftResult = once(
+        operationId,
+        replay = { record ->
+            when (record.outcome) {
+                SUCCESS -> CreateGiftResult.Success(checkNotNull(record.giftId))
+                "AlreadyGifted" -> CreateGiftResult.AlreadyGifted
+                "SelfGift" -> CreateGiftResult.SelfGift
+                "Empty" -> CreateGiftResult.Empty
+                "TooLarge" -> CreateGiftResult.TooLarge
+                else -> CreateGiftResult.InvalidName
             }
+        },
+        record = { result ->
+            when (result) {
+                is CreateGiftResult.Success -> Record(SUCCESS, result.giftId)
+                CreateGiftResult.AlreadyGifted -> Record("AlreadyGifted", null)
+                CreateGiftResult.SelfGift -> Record("SelfGift", null)
+                CreateGiftResult.Empty -> Record("Empty", null)
+                CreateGiftResult.TooLarge -> Record("TooLarge", null)
+                CreateGiftResult.InvalidName -> Record("InvalidName", null)
+            }
+        },
+    ) {
+        val refused = GiftRules.checkCreate(sender, senderName, recipient, recipientName, items)
+        when {
+            refused != null -> refused
+            GiftRepository.exists(sender, recipient) -> CreateGiftResult.AlreadyGifted
+            else -> CreateGiftResult.Success(
+                GiftRepository.insert(
+                    sender, senderName, recipient, recipientName, items, itemCount, anonymous,
+                    GiftRules.normalizeMessage(message),
+                ).id,
+            )
         }
     }
 
@@ -67,10 +95,11 @@ class GiftRpcServiceImpl(private val clock: ImpClock, private val schedule: Sche
             if (gift.collected) return@suspendTransaction BeginEditResult.AlreadyCollected
             val now = clock.now()
             if (lock.isActive(now)) return@suspendTransaction BeginEditResult.Busy
+            val items = GiftRepository.findItems(giftId) ?: return@suspendTransaction BeginEditResult.NotFound
 
             val token = UUID.randomUUID()
             GiftRepository.updateLock(giftId, token, GiftRules.lockUntil(now))
-            BeginEditResult.Success(gift, token)
+            BeginEditResult.Success(gift, items, token)
         }
     }
 
@@ -84,54 +113,83 @@ class GiftRpcServiceImpl(private val clock: ImpClock, private val schedule: Sche
     }
 
     override suspend fun saveEdit(
+        operationId: UUID,
         giftId: ULong,
         lockToken: UUID,
         items: ByteArray,
+        itemCount: Int,
         anonymous: Boolean,
         message: String,
-    ): SaveGiftResult =
-        GiftWriteLock.withLock {
-            suspendTransaction {
-                val (gift, lock) = GiftRepository.findWithLock(giftId) ?: return@suspendTransaction SaveGiftResult.LockLost
-                if (gift.collected || !lock.isHeldBy(lockToken)) return@suspendTransaction SaveGiftResult.LockLost
-                when (GiftRules.checkContent(items)) {
-                    ContentProblem.EMPTY -> return@suspendTransaction SaveGiftResult.Empty
-                    ContentProblem.TOO_LARGE -> return@suspendTransaction SaveGiftResult.TooLarge
-                    null -> Unit
-                }
-
-                GiftRepository.updateContent(giftId, items, anonymous, GiftRules.normalizeMessage(message))
-                val saved = GiftRepository.findWithLock(giftId)?.first ?: return@suspendTransaction SaveGiftResult.LockLost
-                SaveGiftResult.Saved(saved)
+    ): SaveGiftResult = once(
+        operationId,
+        replay = { record ->
+            when (record.outcome) {
+                SUCCESS -> SaveGiftResult.Saved
+                "Empty" -> SaveGiftResult.Empty
+                "TooLarge" -> SaveGiftResult.TooLarge
+                else -> SaveGiftResult.LockLost
             }
-        }
-
-    override suspend fun withdraw(giftId: ULong, lockToken: UUID): WithdrawGiftResult = GiftWriteLock.withLock {
-        suspendTransaction {
-            val (gift, lock) = GiftRepository.findWithLock(giftId) ?: return@suspendTransaction WithdrawGiftResult.LockLost
-            if (gift.collected || !lock.isHeldBy(lockToken)) return@suspendTransaction WithdrawGiftResult.LockLost
-            GiftRepository.delete(giftId)
-            WithdrawGiftResult.Withdrawn(gift)
+        },
+        record = { result ->
+            when (result) {
+                SaveGiftResult.Saved -> Record(SUCCESS, giftId)
+                SaveGiftResult.Empty -> Record("Empty", giftId)
+                SaveGiftResult.TooLarge -> Record("TooLarge", giftId)
+                SaveGiftResult.LockLost -> Record("LockLost", giftId)
+            }
+        },
+    ) {
+        val (gift, lock) = GiftRepository.findWithLock(giftId) ?: return@once SaveGiftResult.LockLost
+        if (gift.collected || !lock.isHeldBy(lockToken)) return@once SaveGiftResult.LockLost
+        when (GiftRules.checkContent(items)) {
+            ContentProblem.EMPTY -> SaveGiftResult.Empty
+            ContentProblem.TOO_LARGE -> SaveGiftResult.TooLarge
+            null -> {
+                GiftRepository.updateContent(giftId, items, itemCount, anonymous, GiftRules.normalizeMessage(message))
+                SaveGiftResult.Saved
+            }
         }
     }
 
-    override suspend fun collect(giftId: ULong, recipient: UUID): CollectGiftResult {
-        if (!schedule.isOpen()) return CollectGiftResult.NotOpen
-        return GiftWriteLock.withLock {
-            suspendTransaction {
-                val (gift, lock) = GiftRepository.findWithLock(giftId) ?: return@suspendTransaction CollectGiftResult.NotFound
-                if (gift.recipient != recipient || gift.collected) return@suspendTransaction CollectGiftResult.NotFound
-                val now = clock.now()
-                if (lock.isActive(now)) return@suspendTransaction CollectGiftResult.Busy
-                if (!GiftRepository.markCollected(giftId, now)) return@suspendTransaction CollectGiftResult.NotFound
+    override suspend fun withdraw(operationId: UUID, giftId: ULong, lockToken: UUID): WithdrawGiftResult = once(
+        operationId,
+        replay = { if (it.outcome == SUCCESS) WithdrawGiftResult.Withdrawn else WithdrawGiftResult.LockLost },
+        record = { Record(if (it == WithdrawGiftResult.Withdrawn) SUCCESS else "LockLost", giftId) },
+    ) {
+        val (gift, lock) = GiftRepository.findWithLock(giftId) ?: return@once WithdrawGiftResult.LockLost
+        if (gift.collected || !lock.isHeldBy(lockToken)) return@once WithdrawGiftResult.LockLost
+        GiftRepository.delete(giftId)
+        WithdrawGiftResult.Withdrawn
+    }
 
-                CollectGiftResult.Success(
-                    senderName = gift.senderName.takeUnless { gift.anonymous },
-                    sender = gift.sender,
-                    recipientName = gift.recipientName,
-                )
+    override suspend fun collect(operationId: UUID, giftId: ULong, recipient: UUID): CollectGiftResult = once(
+        operationId,
+        replay = { record ->
+            when (record.outcome) {
+                // A collected gift is never changed or deleted, so the answer can be built again.
+                SUCCESS -> checkNotNull(GiftRepository.findWithLock(giftId)).first.toCollected()
+                "NotOpen" -> CollectGiftResult.NotOpen
+                "Busy" -> CollectGiftResult.Busy
+                else -> CollectGiftResult.NotFound
             }
-        }
+        },
+        record = { result ->
+            when (result) {
+                is CollectGiftResult.Success -> Record(SUCCESS, giftId)
+                CollectGiftResult.NotOpen -> Record("NotOpen", giftId)
+                CollectGiftResult.Busy -> Record("Busy", giftId)
+                CollectGiftResult.NotFound -> Record("NotFound", giftId)
+            }
+        },
+    ) {
+        // Inside the write lock: the date cannot be cleared between this check and the write.
+        if (!schedule.isOpen()) return@once CollectGiftResult.NotOpen
+        val (gift, lock) = GiftRepository.findWithLock(giftId) ?: return@once CollectGiftResult.NotFound
+        if (gift.recipient != recipient || gift.collected) return@once CollectGiftResult.NotFound
+        val now = clock.now()
+        if (lock.isActive(now)) return@once CollectGiftResult.Busy
+        if (!GiftRepository.markCollected(giftId, now)) return@once CollectGiftResult.NotFound
+        gift.toCollected()
     }
 
     override suspend fun findPackage(giftId: ULong, recipient: UUID): OpenGiftResult = suspendTransaction {
@@ -139,14 +197,58 @@ class GiftRpcServiceImpl(private val clock: ImpClock, private val schedule: Sche
         if (gift == null || !GiftRules.canUnwrap(gift, recipient)) OpenGiftResult.NotFound else gift.toContents()
     }
 
-    override suspend fun openPackage(giftId: ULong, recipient: UUID): OpenGiftResult = GiftWriteLock.withLock {
-        suspendTransaction {
-            val gift = GiftRepository.findWithLock(giftId)?.first
-            if (gift == null || !GiftRules.canUnwrap(gift, recipient)) return@suspendTransaction OpenGiftResult.NotFound
-            if (!GiftRepository.markOpened(giftId, clock.now())) return@suspendTransaction OpenGiftResult.NotFound
-            gift.toContents()
+    override suspend fun openPackage(operationId: UUID, giftId: ULong, recipient: UUID): OpenGiftResult = once(
+        operationId,
+        replay = { record ->
+            if (record.outcome == SUCCESS) {
+                checkNotNull(GiftRepository.findWithLock(giftId)).first.toContents()
+            } else {
+                OpenGiftResult.NotFound
+            }
+        },
+        record = { Record(if (it is OpenGiftResult.Success) SUCCESS else "NotFound", giftId) },
+    ) {
+        val gift = GiftRepository.findWithLock(giftId)?.first
+        when {
+            gift == null || !GiftRules.canUnwrap(gift, recipient) -> OpenGiftResult.NotFound
+            !GiftRepository.markOpened(giftId, clock.now()) -> OpenGiftResult.NotFound
+            else -> gift.toContents()
         }
     }
 
-    private fun Gift.toContents() = OpenGiftResult.Success(items, senderName.takeUnless { anonymous }, message)
+    /**
+     * Applies [apply] unless [operationId] was handled before; then [replay] rebuilds the first answer. The
+     * change and the record of its outcome are committed together.
+     */
+    private suspend fun <T> once(
+        operationId: UUID,
+        replay: suspend (Record) -> T,
+        record: (T) -> Record,
+        apply: suspend () -> T,
+    ): T = GiftWriteLock.withLock {
+        suspendTransaction {
+            val previous = OperationRepository.find(operationId)
+            if (previous != null) {
+                replay(previous)
+            } else {
+                apply().also { OperationRepository.insert(operationId, record(it)) }
+            }
+        }
+    }
+
+    private fun Gift.toCollected() = CollectGiftResult.Success(
+        senderName = senderName.takeUnless { anonymous },
+        sender = sender,
+        recipientName = recipientName,
+    )
+
+    private suspend fun Gift.toContents() = OpenGiftResult.Success(
+        checkNotNull(GiftRepository.findItems(id)),
+        senderName.takeUnless { anonymous },
+        message,
+    )
+
+    private companion object {
+        const val SUCCESS = "Success"
+    }
 }

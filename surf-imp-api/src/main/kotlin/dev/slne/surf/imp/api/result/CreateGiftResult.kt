@@ -1,13 +1,12 @@
 package dev.slne.surf.imp.api.result
 
-import dev.slne.surf.imp.api.gift.Gift
 import kotlinx.serialization.Serializable
 
 /** Outcome of creating a gift. On anything but [Success] nothing was stored. */
 @Serializable
 sealed interface CreateGiftResult {
     @Serializable
-    data class Success(val gift: Gift) : CreateGiftResult
+    data class Success(val giftId: ULong) : CreateGiftResult
 
     /** The sender already gave this recipient a gift; each pair has at most one. */
     @Serializable

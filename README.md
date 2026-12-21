@@ -12,7 +12,8 @@ Clicking the imp NPC opens a menu:
   anonymous and, if you like, a message. An editor opens: put up to 35 stacks into the framed field, toggle *Anonymous* if you
   like and click *Send* twice. *Cancel* or closing the editor gives the items back.
 - **My gifts** – every gift you sent. For an open gift you can edit the message or the contents (closing the
-  editor saves it, an emptied gift is withdrawn) or withdraw it (items come back). Once collected, a gift can no longer be changed.
+  editor saves it, an emptied gift is withdrawn) or withdraw it (items come back). Stored stacks cannot be
+  moved out of the editor: a click marks them for removal and they come back once the gift is saved. Once collected, a gift can no longer be changed.
 - **Collect gifts** – from the collect date on: the gifts waiting for you, one click hands you the gift
   package (a Nexo item). Right-click it to unwrap the items and, if the sender wrote a message, a book with it.
 
@@ -37,12 +38,18 @@ else gets it on join. Senders on the same server are told when their gift was co
 | `surf-imp-paper` | Paper plugin: imp NPC, dialogs, gift editor, `/imp` |
 
 An edited gift is locked in the microservice with a token that the plugin refreshes while the editor is
-open; a locked gift cannot be collected, so items are neither duplicated nor lost. A lock of a crashed
-server runs out after five minutes.
+open; a locked gift cannot be collected. A lock of a crashed server runs out after five minutes.
+
+Every call that moves items carries an operation ID, and the microservice remembers its outcome
+(`imp_operations`). Before such a call the plugin writes it, with the items concerned, to
+`plugins/surf-imp-paper/journal/` and repeats it until it gets an answer, also after a restart. Items that
+come back to a player wait there too until they are online and have room; nothing is dropped on the ground.
+The journal belongs to one server: keep the folder, and expect returned items on the server where the gift
+was made.
 
 ## Running locally
 
-Requirements: JDK 25, MariaDB or PostgreSQL, RabbitMQ.
+Requirements: JDK 25, MariaDB or PostgreSQL, RabbitMQ. The service tests need Docker and are skipped without it.
 
 1. Create a database `imp`. Pick MariaDB or PostgreSQL with `database-type` in `database.yml`. Gifts are
    limited to 60 KB because of MariaDB's `BLOB` size.

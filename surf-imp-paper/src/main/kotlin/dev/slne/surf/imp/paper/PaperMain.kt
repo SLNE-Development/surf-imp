@@ -8,6 +8,7 @@ import dev.slne.surf.imp.paper.gift.CollectTicker
 import dev.slne.surf.imp.paper.gui.EditLockRefresher
 import dev.slne.surf.imp.paper.gui.GiftEditor
 import dev.slne.surf.imp.paper.i18n.registerTranslations
+import dev.slne.surf.imp.paper.journal.Operations
 import dev.slne.surf.imp.paper.listener.PaperListenerManager
 import org.bukkit.plugin.java.JavaPlugin
 
@@ -27,6 +28,7 @@ class PaperMain : SuspendingJavaPlugin() {
     override suspend fun onEnableAsync() {
         ImpConfig.init()
         RabbitService.connect(dataPath)
+        Operations.start()
 
         impCommand()
         PaperListenerManager.registerAll()
@@ -37,8 +39,9 @@ class PaperMain : SuspendingJavaPlugin() {
     override suspend fun onDisableAsync() {
         collectTicker.stop()
         lockRefresher.stop()
-        // Before the connection closes: open editors are saved or give their items back.
+        // Before the connection closes: open editors are journaled, then the journal gets a moment to finish.
         GiftEditor.shutdown()
+        Operations.shutdown()
         RabbitService.disconnect()
     }
 }

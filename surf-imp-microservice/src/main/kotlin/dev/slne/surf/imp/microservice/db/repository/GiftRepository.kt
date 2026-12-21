@@ -8,6 +8,7 @@ import dev.slne.surf.database.libs.org.jetbrains.exposed.v1.core.isNull
 import dev.slne.surf.database.libs.org.jetbrains.exposed.v1.core.statements.api.ExposedBlob
 import dev.slne.surf.database.libs.org.jetbrains.exposed.v1.r2dbc.deleteWhere
 import dev.slne.surf.database.libs.org.jetbrains.exposed.v1.r2dbc.insertReturning
+import dev.slne.surf.database.libs.org.jetbrains.exposed.v1.r2dbc.select
 import dev.slne.surf.database.libs.org.jetbrains.exposed.v1.r2dbc.selectAll
 import dev.slne.surf.database.libs.org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 import dev.slne.surf.database.libs.org.jetbrains.exposed.v1.r2dbc.update
@@ -30,13 +31,16 @@ object GiftRepository {
         senderName = this[GiftsTable.senderName],
         recipient = this[GiftsTable.recipient],
         recipientName = this[GiftsTable.recipientName],
-        items = this[GiftsTable.items].bytes,
+        itemCount = this[GiftsTable.itemCount],
         anonymous = this[GiftsTable.anonymous],
         createdAt = this[GiftsTable.createdAt].toInstant(),
         collectedAt = this[GiftsTable.collectedAt],
         message = this[GiftsTable.message],
         openedAt = this[GiftsTable.openedAt],
     )
+
+    /** Every column but the item blob, which only editing and unwrapping need. */
+    private val summaryColumns by lazy { GiftsTable.columns - GiftsTable.items }
 
     private fun ResultRow.toLock() = GiftLock(this[GiftsTable.lockToken], this[GiftsTable.lockedUntil])
 
@@ -46,6 +50,7 @@ object GiftRepository {
         recipient: UUID,
         recipientName: String,
         items: ByteArray,
+        itemCount: Int,
         anonymous: Boolean,
         message: String,
     ): Gift = suspendTransaction {
@@ -55,6 +60,7 @@ object GiftRepository {
             it[GiftsTable.recipient] = recipient
             it[GiftsTable.recipientName] = recipientName
             it[GiftsTable.items] = ExposedBlob(items)
+            it[GiftsTable.itemCount] = itemCount
             it[GiftsTable.anonymous] = anonymous
             it[GiftsTable.message] = message
         }.single().toGift()
@@ -69,11 +75,16 @@ object GiftRepository {
 
     /** The gift with its current lock, or null if it does not exist. */
     suspend fun findWithLock(id: ULong): Pair<Gift, GiftLock>? = suspendTransaction {
-        GiftsTable.selectAll().where { GiftsTable.id eq id }.singleOrNull()?.let { it.toGift() to it.toLock() }
+        GiftsTable.select(summaryColumns).where { GiftsTable.id eq id }.singleOrNull()?.let { it.toGift() to it.toLock() }
+    }
+
+    /** The serialized items of the gift, or null if it does not exist. */
+    suspend fun findItems(id: ULong): ByteArray? = suspendTransaction {
+        GiftsTable.select(GiftsTable.items).where { GiftsTable.id eq id }.singleOrNull()?.get(GiftsTable.items)?.bytes
     }
 
     suspend fun findBySender(sender: UUID): List<Gift> = suspendTransaction {
-        GiftsTable.selectAll()
+        GiftsTable.select(summaryColumns)
             .where { GiftsTable.sender eq sender }
             .map { it.toGift() }
             .toList()
@@ -81,10 +92,20 @@ object GiftRepository {
 
     /** The gifts [recipient] has not collected yet. */
     suspend fun findOpenForRecipient(recipient: UUID): List<Gift> = suspendTransaction {
-        GiftsTable.selectAll()
+        GiftsTable.select(summaryColumns)
             .where { (GiftsTable.recipient eq recipient) and GiftsTable.collectedAt.isNull() }
             .map { it.toGift() }
             .toList()
+    }
+
+    suspend fun countBySender(sender: UUID): Long = suspendTransaction {
+        GiftsTable.select(GiftsTable.id).where { GiftsTable.sender eq sender }.count()
+    }
+
+    suspend fun countOpenForRecipient(recipient: UUID): Long = suspendTransaction {
+        GiftsTable.select(GiftsTable.id)
+            .where { (GiftsTable.recipient eq recipient) and GiftsTable.collectedAt.isNull() }
+            .count()
     }
 
     suspend fun updateLock(id: ULong, token: UUID?, until: Instant?) = suspendTransaction {
@@ -95,9 +116,10 @@ object GiftRepository {
     }
 
     /** Replaces the contents of a gift and releases its lock. */
-    suspend fun updateContent(id: ULong, items: ByteArray, anonymous: Boolean, message: String) = suspendTransaction {
+    suspend fun updateContent(id: ULong, items: ByteArray, itemCount: Int, anonymous: Boolean, message: String) = suspendTransaction {
         GiftsTable.update({ GiftsTable.id eq id }) {
             it[GiftsTable.items] = ExposedBlob(items)
+            it[GiftsTable.itemCount] = itemCount
             it[GiftsTable.anonymous] = anonymous
             it[GiftsTable.message] = message
             it[lockToken] = null

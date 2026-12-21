@@ -75,16 +75,16 @@ class GiftRulesTest {
 
     @Test
     fun `only the recipient can unwrap a collected package, once`() {
-        val collected = Gift(1u, alice, "Alice", bob, "Bob", items, false, date, collectedAt = date)
+        val collected = Gift(1u, alice, "Alice", bob, "Bob", 1, false, date, collectedAt = date)
         assertTrue(GiftRules.canUnwrap(collected, bob))
         assertFalse(GiftRules.canUnwrap(collected, alice))
-        assertFalse(GiftRules.canUnwrap(Gift(1u, alice, "Alice", bob, "Bob", items, false, date, null), bob))
-        assertFalse(GiftRules.canUnwrap(Gift(1u, alice, "Alice", bob, "Bob", items, false, date, date, openedAt = date), bob))
+        assertFalse(GiftRules.canUnwrap(Gift(1u, alice, "Alice", bob, "Bob", 1, false, date, null), bob))
+        assertFalse(GiftRules.canUnwrap(Gift(1u, alice, "Alice", bob, "Bob", 1, false, date, date, openedAt = date), bob))
     }
 
     @Test
     fun `received gift hides an anonymous sender`() {
-        fun gift(anonymous: Boolean) = Gift(1u, alice, "Alice", bob, "Bob", items, anonymous, date, null)
+        fun gift(anonymous: Boolean) = Gift(1u, alice, "Alice", bob, "Bob", 1, anonymous, date, null)
         assertNull(GiftRules.toReceived(gift(anonymous = true)).senderName)
         assertEquals("Alice", GiftRules.toReceived(gift(anonymous = false)).senderName)
     }

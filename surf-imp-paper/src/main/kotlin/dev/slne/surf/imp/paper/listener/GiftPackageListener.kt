@@ -2,6 +2,7 @@ package dev.slne.surf.imp.paper.listener
 
 import dev.slne.surf.imp.paper.gift.GiftPackage
 import dev.slne.surf.imp.paper.gift.PackageService
+import org.bukkit.event.Event
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
@@ -17,6 +18,8 @@ object GiftPackageListener : Listener {
     fun onInteract(event: PlayerInteractEvent) {
         if (event.action != Action.RIGHT_CLICK_AIR && event.action != Action.RIGHT_CLICK_BLOCK) return
         val binding = GiftPackage.read(event.item) ?: return
+        // Never used as its base material, even where the click still reaches the block.
+        event.setUseItemInHand(Event.Result.DENY)
         // Chests, doors and the like still open, unless the player sneaks.
         @Suppress("DEPRECATION")
         if (event.clickedBlock?.type?.isInteractable == true && !event.player.isSneaking) return

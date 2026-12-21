@@ -7,6 +7,7 @@ import dev.slne.surf.database.libs.org.jetbrains.exposed.v1.r2dbc.transactions.s
 import dev.slne.surf.imp.core.rpc.GiftRpcService
 import dev.slne.surf.imp.core.rpc.ScheduleRpcService
 import dev.slne.surf.imp.microservice.db.table.GiftsTable
+import dev.slne.surf.imp.microservice.db.table.OperationsTable
 import dev.slne.surf.imp.microservice.db.table.SettingsTable
 import dev.slne.surf.imp.microservice.logic.ImpClock
 import dev.slne.surf.imp.microservice.rpc.GiftRpcServiceImpl
@@ -27,7 +28,7 @@ class ImpMicroservice : Microservice() {
 
     override suspend fun onBootstrap(args: List<String>) {
         // Also adds columns that are new since the tables were first created.
-        suspendTransaction { SchemaUtils.createMissingTablesAndColumns(GiftsTable, SettingsTable) }
+        suspendTransaction { SchemaUtils.createMissingTablesAndColumns(GiftsTable, SettingsTable, OperationsTable) }
 
         val clock = ImpClock()
         val schedule = ScheduleRpcServiceImpl(clock)

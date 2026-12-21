@@ -9,8 +9,13 @@ import dev.slne.surf.imp.core.client.rpc.giftRpc
 import dev.slne.surf.imp.core.client.rpc.rpcCall
 import dev.slne.surf.imp.paper.i18n.sendTranslated
 import dev.slne.surf.imp.paper.plugin
+import java.util.UUID
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.bukkit.Bukkit
 
 /**
  * Keeps the microservice locks of open gift editors alive, so a gift cannot be collected while its sender
@@ -30,17 +35,23 @@ class EditLockRefresher {
         job = null
     }
 
-    private suspend fun tick() {
-        for ((player, mode) in GiftEditor.openEdits()) {
-            // Unreachable microservice: keep editing, the next tick tries again before the lock runs out.
-            val outcome = rpcCall { giftRpc.refreshEdit(mode.gift.id, mode.lockToken) } as? RpcOutcome.Ok ?: continue
-            if (outcome.value || !player.isOnline) continue
-            withContext(plugin.entityDispatcher(player)) {
-                val holder = player.openInventory.topInventory.holder as? GiftEditor.Holder
-                if (holder?.mode === mode) {
-                    player.sendTranslated("imp.gift.lock-lost")
-                    player.closeInventory()
-                }
+    // Each lease is refreshed on its own, so a slow call cannot use up the time of the others.
+    private suspend fun tick() = coroutineScope {
+        for ((playerId, mode) in GiftEditor.openEdits()) {
+            launch { withTimeoutOrNull(DEADLINE) { refresh(playerId, mode) } }
+        }
+    }
+
+    private suspend fun refresh(playerId: UUID, mode: GiftEditor.Mode.Edit) {
+        // Unreachable microservice: keep editing, the next tick tries again before the lock runs out.
+        val outcome = rpcCall { giftRpc.refreshEdit(mode.gift.id, mode.lockToken) } as? RpcOutcome.Ok ?: return
+        if (outcome.value) return
+        val player = Bukkit.getPlayer(playerId) ?: return
+        withContext(plugin.entityDispatcher(player)) {
+            val holder = player.openInventory.topInventory.holder as? GiftEditor.Holder
+            if (holder?.mode === mode) {
+                player.sendTranslated("imp.gift.lock-lost")
+                player.closeInventory()
             }
         }
     }
@@ -48,5 +59,6 @@ class EditLockRefresher {
     private companion object {
         /** A fifth of the lock duration, so a few failed refreshes in a row still keep the lock. */
         val INTERVAL = GiftLimits.EDIT_LOCK_DURATION / 5
+        val DEADLINE = INTERVAL / 2
     }
 }

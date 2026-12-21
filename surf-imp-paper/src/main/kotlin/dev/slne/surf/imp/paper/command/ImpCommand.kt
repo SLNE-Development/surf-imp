@@ -23,7 +23,14 @@ import java.time.Instant
 fun impCommand() = commandTree("imp") {
     withPermission(ImpPermissions.COMMAND_IMP)
 
-    anyExecutorSuspend { sender, _ -> sender.showInfo() }
+    // The bare command shows the same as "info", so it needs the same permission.
+    anyExecutorSuspend { sender, _ ->
+        if (sender.hasPermission(ImpPermissions.COMMAND_INFO)) {
+            sender.showInfo()
+        } else {
+            sender.sendTranslated("imp.command.no-permission")
+        }
+    }
 
     literalArgument("info") {
         withPermission(ImpPermissions.COMMAND_INFO)

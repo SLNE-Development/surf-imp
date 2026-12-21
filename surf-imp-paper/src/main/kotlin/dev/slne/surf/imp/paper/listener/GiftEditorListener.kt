@@ -4,6 +4,7 @@ import dev.slne.surf.imp.paper.gui.EditorLayout
 import dev.slne.surf.imp.paper.gui.GiftEditor
 import dev.slne.surf.imp.paper.gui.GiftEditor.CloseAction
 import dev.slne.surf.imp.paper.i18n.sendTranslated
+import dev.slne.surf.imp.paper.plugin
 import org.bukkit.entity.Player
 import org.bukkit.event.EventHandler
 import org.bukkit.event.Listener
@@ -23,13 +24,29 @@ object GiftEditorListener : Listener {
     fun onClick(event: InventoryClickEvent) {
         val holder = event.view.topInventory.holder as? GiftEditor.Holder ?: return
         val player = event.whoClicked as? Player ?: return
+        if (holder.closing) {
+            event.isCancelled = true
+            return
+        }
+
+        // Stored stacks never leave the editor by hand; a click only marks them for removal.
+        if (holder.isStored(event.rawSlot)) {
+            event.isCancelled = true
+            holder.toggleRemoval(event.rawSlot)
+            return
+        }
+        // A double click would collect them onto the cursor.
+        if (event.action == InventoryAction.COLLECT_TO_CURSOR && holder.matchesStored(event.cursor)) {
+            event.isCancelled = true
+            return
+        }
 
         if (event.rawSlot !in lockedSlots) {
             // A shift click from the player's inventory would fill the empty fields of the frame, so the
             // item is moved into the content slots by hand.
             if (event.action == InventoryAction.MOVE_TO_OTHER_INVENTORY && event.clickedInventory != event.view.topInventory) {
                 event.isCancelled = true
-                event.currentItem = moveIntoContent(event.view.topInventory, event.currentItem ?: return)
+                event.currentItem = moveIntoContent(holder, event.currentItem ?: return)
                 return
             }
             // Clicks elsewhere could still pull a button out (double click collects equal items to the
@@ -76,8 +93,8 @@ object GiftEditorListener : Listener {
 
     @EventHandler
     fun onDrag(event: InventoryDragEvent) {
-        if (event.view.topInventory.holder !is GiftEditor.Holder) return
-        if (event.rawSlots.any { it in lockedSlots }) event.isCancelled = true
+        val holder = event.view.topInventory.holder as? GiftEditor.Holder ?: return
+        if (holder.closing || event.rawSlots.any { it in lockedSlots || holder.isStored(it) }) event.isCancelled = true
     }
 
     @EventHandler
@@ -89,18 +106,24 @@ object GiftEditorListener : Listener {
 
     private fun close(player: Player, holder: GiftEditor.Holder, action: CloseAction) {
         holder.closeAction = action
-        player.closeInventory()
+        holder.closing = true
+        // Not inside the click event, which still changes the inventory.
+        player.scheduler.run(plugin, {
+            if (player.openInventory.topInventory.holder === holder) player.closeInventory()
+        }, null)
     }
 
     /**
-     * Moves [item] into the content slots of [inventory], first onto equal stacks, then into empty slots.
+     * Moves [item] into the content slots of [holder], first onto equal stacks, then into empty slots.
      * Returns what did not fit, or null if all of it did.
      */
-    private fun moveIntoContent(inventory: Inventory, item: ItemStack): ItemStack? {
+    private fun moveIntoContent(holder: GiftEditor.Holder, item: ItemStack): ItemStack? {
+        val inventory = holder.view
         if (item.isEmpty) return null
         val rest = item.clone()
         val contentSlots = EditorLayout.contentSlots
         for (slot in contentSlots) {
+            if (holder.isStored(slot)) continue
             val target = inventory.getItem(slot) ?: continue
             if (target.isEmpty || !target.isSimilar(rest)) continue
             val moved = minOf(rest.amount, target.maxStackSize - target.amount)

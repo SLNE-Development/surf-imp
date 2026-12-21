@@ -17,6 +17,9 @@ object GiftsTable : AuditableLongIdTable("imp_gifts") {
     /** Items serialized with `ItemStack.serializeItemsAsBytes`; opaque to the microservice. */
     val items = blob("items")
 
+    /** Number of item stacks in [items], for lists. */
+    val itemCount = integer("item_count").default(0)
+
     /** Whether the recipient does not see who sent the gift. */
     val anonymous = bool("anonymous").default(false)
 

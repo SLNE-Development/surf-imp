@@ -5,7 +5,6 @@ import dev.slne.surf.imp.api.gift.CollectSchedule
 import dev.slne.surf.imp.api.gift.Gift
 import dev.slne.surf.imp.api.gift.GiftOverview
 import dev.slne.surf.imp.api.gift.GiftStats
-import dev.slne.surf.imp.api.gift.ReceivedGift
 import dev.slne.surf.imp.api.result.BeginEditResult
 import dev.slne.surf.imp.api.result.CollectGiftResult
 import dev.slne.surf.imp.api.result.CreateGiftResult
@@ -47,7 +46,7 @@ class SerializationRoundtripTest {
         senderName = "Alice",
         recipient = recipient,
         recipientName = "Bob",
-        items = items,
+        itemCount = 2,
         anonymous = true,
         createdAt = Instant.parse("2026-12-01T10:00:00Z"),
         collectedAt = null,
@@ -65,7 +64,7 @@ class SerializationRoundtripTest {
         assertEquals("Alice", result.senderName)
         assertEquals(recipient, result.recipient)
         assertEquals("Bob", result.recipientName)
-        assertContentEquals(items, result.items)
+        assertEquals(2, result.itemCount)
         assertEquals(true, result.anonymous)
         assertEquals(gift.createdAt, result.createdAt)
         assertNull(result.collectedAt)
@@ -73,13 +72,8 @@ class SerializationRoundtripTest {
     }
 
     @Test
-    fun `overview with received gifts`() {
-        val overview = GiftOverview(listOf(gift), listOf(ReceivedGift(8u, null, items)), schedule)
-        val result = roundtrip(overview)
-        assertEquals(schedule, result.schedule)
-        assertEquals(listOf(gift), result.sent)
-        assertNull(result.received.single().senderName)
-        assertContentEquals(items, result.received.single().items)
+    fun `overview`() {
+        assertEquals(GiftOverview(1, 2, schedule), roundtrip(GiftOverview(1, 2, schedule)))
     }
 
     @Test
@@ -94,19 +88,20 @@ class SerializationRoundtripTest {
 
     @Test
     fun `create results`() {
-        assertEquals(gift, assertIs<CreateGiftResult.Success>(roundtrip<CreateGiftResult>(CreateGiftResult.Success(gift))).gift)
+        assertEquals(CreateGiftResult.Success(7u), roundtrip<CreateGiftResult>(CreateGiftResult.Success(7u)))
         assertEquals(CreateGiftResult.AlreadyGifted, roundtrip<CreateGiftResult>(CreateGiftResult.AlreadyGifted))
     }
 
     @Test
     fun `edit results`() {
         val token = UUID.randomUUID()
-        val begin = assertIs<BeginEditResult.Success>(roundtrip<BeginEditResult>(BeginEditResult.Success(gift, token)))
+        val begin = assertIs<BeginEditResult.Success>(roundtrip<BeginEditResult>(BeginEditResult.Success(gift, items, token)))
         assertEquals(token, begin.lockToken)
+        assertContentEquals(items, begin.items)
         assertEquals(BeginEditResult.Busy, roundtrip<BeginEditResult>(BeginEditResult.Busy))
-        assertIs<SaveGiftResult.Saved>(roundtrip<SaveGiftResult>(SaveGiftResult.Saved(gift)))
+        assertEquals(SaveGiftResult.Saved, roundtrip<SaveGiftResult>(SaveGiftResult.Saved))
         assertEquals(SaveGiftResult.LockLost, roundtrip<SaveGiftResult>(SaveGiftResult.LockLost))
-        assertIs<WithdrawGiftResult.Withdrawn>(roundtrip<WithdrawGiftResult>(WithdrawGiftResult.Withdrawn(gift)))
+        assertEquals(WithdrawGiftResult.Withdrawn, roundtrip<WithdrawGiftResult>(WithdrawGiftResult.Withdrawn))
     }
 
     @Test

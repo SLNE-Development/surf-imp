@@ -14,12 +14,25 @@ object BookPages {
         return message.trim().lines().flatMap(::wrap).chunked(LINES_PER_PAGE).map { it.joinToString("\n") }
     }
 
+    /** Cuts a word into pieces of at most a line, never through a character made of two UTF-16 units. */
+    private fun cut(word: String): List<String> {
+        val parts = mutableListOf<String>()
+        var start = 0
+        while (start < word.length) {
+            var end = minOf(start + CHARS_PER_LINE, word.length)
+            if (end < word.length && word[end - 1].isHighSurrogate()) end--
+            parts += word.substring(start, end)
+            start = end
+        }
+        return parts
+    }
+
     /** Wraps one line at spaces; only a word longer than a line is cut apart. */
     private fun wrap(line: String): List<String> {
         val lines = mutableListOf<String>()
         var current = ""
         for (word in line.split(' ').filter { it.isNotEmpty() }) {
-            for (part in word.chunked(CHARS_PER_LINE)) {
+            for (part in cut(word)) {
                 current = when {
                     current.isEmpty() -> part
                     current.length + 1 + part.length <= CHARS_PER_LINE -> "$current $part"

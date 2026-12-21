@@ -34,4 +34,13 @@ class BookPagesTest {
             assertTrue(lines.all { it.length <= BookPages.CHARS_PER_LINE })
         }
     }
+
+    @Test
+    fun `a character of two code units stays whole`() {
+        val word = "a".repeat(BookPages.CHARS_PER_LINE - 1) + "\uD83C\uDF81"
+
+        val lines = BookPages.split(word).single().split("\n")
+
+        assertEquals(listOf("a".repeat(BookPages.CHARS_PER_LINE - 1), "\uD83C\uDF81"), lines)
+    }
 }

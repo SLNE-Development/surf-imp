@@ -18,6 +18,10 @@ import java.util.UUID
  *
  * A gift that is being edited is locked with a token ([beginEdit]); while locked it cannot be collected, so
  * items can neither be duplicated nor lost. Saving or withdrawing releases the lock.
+ *
+ * Calls that move items take an `operationId` chosen by the caller. The outcome is stored with it, so a caller
+ * that did not get the reply repeats the call with the same id and gets the first answer again, without the
+ * change being applied twice.
  */
 @RpcService
 interface GiftRpcService {
@@ -41,11 +45,13 @@ interface GiftRpcService {
      * @return [CreateGiftResult.AlreadyGifted] if [sender] already gave [recipient] a gift
      */
     suspend fun create(
+        operationId: UUID,
         sender: UUID,
         senderName: String,
         recipient: UUID,
         recipientName: String,
         items: ByteArray,
+        itemCount: Int,
         anonymous: Boolean,
         message: String,
     ): CreateGiftResult
@@ -63,15 +69,17 @@ interface GiftRpcService {
 
     /** Saves the contents of a locked gift and releases the lock. */
     suspend fun saveEdit(
+        operationId: UUID,
         giftId: ULong,
         lockToken: UUID,
         items: ByteArray,
+        itemCount: Int,
         anonymous: Boolean,
         message: String,
     ): SaveGiftResult
 
     /** Deletes a locked gift; the plugin gives the items in the editor back. */
-    suspend fun withdraw(giftId: ULong, lockToken: UUID): WithdrawGiftResult
+    suspend fun withdraw(operationId: UUID, giftId: ULong, lockToken: UUID): WithdrawGiftResult
 
     /**
      * Marks an open gift of [recipient] as collected, so its package can be handed out. A gift is collected at most once.
@@ -79,11 +87,11 @@ interface GiftRpcService {
      * @return [CollectGiftResult.NotOpen] before the collect date, [CollectGiftResult.Busy] while the sender
      * edits it
      */
-    suspend fun collect(giftId: ULong, recipient: UUID): CollectGiftResult
+    suspend fun collect(operationId: UUID, giftId: ULong, recipient: UUID): CollectGiftResult
 
     /** The contents of a collected, not yet unwrapped package of [recipient], without unwrapping it. */
     suspend fun findPackage(giftId: ULong, recipient: UUID): OpenGiftResult
 
     /** Unwraps the package of [recipient] and returns its contents. A package is unwrapped at most once. */
-    suspend fun openPackage(giftId: ULong, recipient: UUID): OpenGiftResult
+    suspend fun openPackage(operationId: UUID, giftId: ULong, recipient: UUID): OpenGiftResult
 }

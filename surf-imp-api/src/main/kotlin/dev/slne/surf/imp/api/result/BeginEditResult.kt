@@ -11,10 +11,11 @@ sealed interface BeginEditResult {
     /**
      * The gift is locked for the caller until it is saved, withdrawn or the lock runs out.
      *
+     * @property items serialized with `ItemStack.serializeItemsAsBytes`
      * @property lockToken proves the lock in every later call; refresh it while the editor is open
      */
     @Serializable
-    data class Success(val gift: Gift, val lockToken: @Contextual UUID) : BeginEditResult
+    class Success(val gift: Gift, val items: ByteArray, val lockToken: @Contextual UUID) : BeginEditResult
 
     /** The gift does not exist or belongs to someone else. */
     @Serializable

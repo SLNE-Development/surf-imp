@@ -16,14 +16,15 @@ import dev.slne.surf.imp.api.gift.ReceivedGift
 import dev.slne.surf.imp.core.client.rpc.RpcOutcome
 import dev.slne.surf.imp.core.client.rpc.giftRpc
 import dev.slne.surf.imp.core.client.rpc.rpcCall
-import dev.slne.surf.imp.paper.gift.GiftItems
 import dev.slne.surf.imp.paper.gift.GiftService
 import dev.slne.surf.imp.paper.i18n.language
 import dev.slne.surf.imp.paper.i18n.sendTranslated
 import dev.slne.surf.imp.paper.i18n.translate
+import dev.slne.surf.imp.paper.journal.Operations
 import dev.slne.surf.imp.paper.plugin
 import dev.slne.surf.imp.paper.time.DateInput
 import io.papermc.paper.dialog.Dialog
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.kyori.adventure.text.Component
 import org.bukkit.Bukkit
@@ -50,9 +51,12 @@ object GiftMenus {
     fun openSent(player: Player) = loadAndShow(player, { giftRpc.findSent(player.uniqueId) }, ::sentDialog)
 
     /** Shows the gifts the player can collect, or tells them they cannot collect yet. */
-    fun openReceived(player: Player) = loadAndShow(player, { giftRpc.overview(player.uniqueId) }) { language, overview ->
+    fun openReceived(player: Player) = loadAndShow(
+        player,
+        { giftRpc.overview(player.uniqueId) to giftRpc.findCollectable(player.uniqueId) },
+    ) { language, (overview, received) ->
         if (overview.schedule.open) {
-            receivedDialog(language, overview.received)
+            receivedDialog(language, received)
         } else {
             player.sendMessage(notOpenMessage(language, overview.schedule))
             mainDialog(language, overview)
@@ -85,11 +89,11 @@ object GiftMenus {
                     action { playerCallback { player -> player.showDialog(recipientDialog(language)) } }
                 }
                 action {
-                    label { append(translate(language, "imp.dialog.main.sent", "count" to overview.sent.size)) }
+                    label { append(translate(language, "imp.dialog.main.sent", "count" to overview.sentCount)) }
                     action { playerCallback { player -> openSent(player) } }
                 }
                 action {
-                    label { append(translate(language, "imp.dialog.main.received", "count" to overview.received.size)) }
+                    label { append(translate(language, "imp.dialog.main.received", "count" to overview.receivedCount)) }
                     action { playerCallback { player -> openReceived(player) } }
                 }
                 exitAction { label { append(translate(language, "imp.dialog.close")) } }
@@ -166,20 +170,28 @@ object GiftMenus {
             recipientDialog(language, translate(language, key, "name" to name), input, anonymous, message),
         )
 
-        val target = findPlayer(input) ?: return retry("imp.dialog.recipient.unknown")
-        if (target.uniqueId == player.uniqueId) return retry("imp.dialog.recipient.self")
-        val targetName = target.name ?: input
-
         plugin.launch {
+            val target = findPlayer(input)
+            if (!player.isOnline) return@launch
+            if (target == null || target.uniqueId == player.uniqueId) {
+                val key = if (target == null) "imp.dialog.recipient.unknown" else "imp.dialog.recipient.self"
+                withContext(plugin.entityDispatcher(player)) { retry(key) }
+                return@launch
+            }
+            val targetName = target.name ?: input
+
             val outcome = rpcCall { giftRpc.hasGifted(player.uniqueId, target.uniqueId) }
             if (outcome !is RpcOutcome.Ok) return@launch player.sendTranslated("imp.common.unavailable")
             if (!player.isOnline) return@launch
             withContext(plugin.entityDispatcher(player)) {
-                if (outcome.value) {
-                    retry("imp.dialog.recipient.already-gifted", targetName)
-                } else {
-                    player.closeDialog()
-                    GiftEditor.openNew(player, target.uniqueId, targetName, anonymous, message)
+                when {
+                    outcome.value -> retry("imp.dialog.recipient.already-gifted", targetName)
+                    Operations.isSendPending(player.uniqueId, target.uniqueId) ->
+                        retry("imp.dialog.recipient.pending", targetName)
+                    else -> {
+                        player.closeDialog()
+                        GiftEditor.openNew(player, target.uniqueId, targetName, anonymous, message)
+                    }
                 }
             }
         }
@@ -189,9 +201,12 @@ object GiftMenus {
      * An online player, or one who has played on this server before. Names are resolved here, so a recipient
      * must have joined this server once.
      */
-    private fun findPlayer(name: String): OfflinePlayer? {
+    private suspend fun findPlayer(name: String): OfflinePlayer? {
         if (name.isEmpty() || name.length > GiftLimits.MAX_NAME_LENGTH) return null
-        return Bukkit.getPlayerExact(name) ?: Bukkit.getOfflinePlayerIfCached(name)?.takeIf { it.hasPlayedBefore() }
+        val known = Bukkit.getPlayerExact(name) ?: Bukkit.getOfflinePlayerIfCached(name)
+            // Not cached anymore: may ask the profile service, so off the server threads.
+            ?: withContext(Dispatchers.IO) { Bukkit.getOfflinePlayer(name) }
+        return known.takeIf { it.isOnline || it.hasPlayedBefore() }
     }
 
     private fun sentDialog(language: String, gifts: List<Gift>): Dialog = dialog {
@@ -314,7 +329,7 @@ object GiftMenus {
     }
 
     private fun giftTooltip(language: String, gift: Gift): Component {
-        val stacks = GiftItems.decode(gift.items).size
+        val stacks = gift.itemCount
         return when {
             gift.collected -> translate(language, "imp.dialog.sent.tooltip-collected", "count" to stacks)
             gift.anonymous -> translate(language, "imp.dialog.sent.tooltip-open-anonymous", "count" to stacks)
