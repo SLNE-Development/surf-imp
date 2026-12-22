@@ -20,8 +20,9 @@ class RecipientDrawTest {
         excluded: Set<UUID> = emptySet(),
         banned: Set<UUID> = emptySet(),
         random: Random = Random(1),
+        received: Map<UUID, Int> = emptyMap(),
         nameOf: (UUID) -> String? = names::get,
-    ) = runBlocking { RecipientDraw.draw(candidates, excluded, random, { it in banned }, { nameOf(it) }) }
+    ) = runBlocking { RecipientDraw.draw(candidates, excluded, received, random, { it in banned }, { nameOf(it) }) }
 
     @Test
     fun `only players with enough playtime are eligible`() {
@@ -47,6 +48,28 @@ class RecipientDrawTest {
     }
 
     @Test
+    fun `only the players with the fewest gifts are drawn`() {
+        val drawn = (0 until 100).mapNotNull { draw(received = mapOf(alice to 10), random = Random(it))?.id }
+        assertEquals(setOf(bob, carol), drawn.toSet())
+    }
+
+    @Test
+    fun `the next level is drawn if nobody with fewer gifts is left`() {
+        val received = mapOf(bob to 1, carol to 2)
+        repeat(50) { seed ->
+            assertEquals(bob, draw(excluded = setOf(alice), received = received, random = Random(seed))?.id)
+            assertEquals(bob, draw(banned = setOf(alice), received = received, random = Random(seed))?.id)
+        }
+    }
+
+    @Test
+    fun `gifts are spread evenly`() {
+        val received = mutableMapOf<UUID, Int>()
+        repeat(30) { seed -> received.merge(draw(received = received, random = Random(seed))!!.id, 1, Int::plus) }
+        assertEquals(names.keys.associateWith { 10 }, received.toMap())
+    }
+
+    @Test
     fun `nobody left`() {
         assertNull(draw(candidates = emptySet()))
         assertNull(draw(excluded = names.keys))
@@ -64,7 +87,7 @@ class RecipientDrawTest {
     @Test
     fun `a failing ban lookup draws nobody`() {
         assertFailsWith<IllegalStateException> {
-            runBlocking { RecipientDraw.draw(names.keys, emptySet(), Random(1), { error("down") }, names::get) }
+            runBlocking { RecipientDraw.draw(names.keys, emptySet(), emptyMap(), Random(1), { error("down") }, names::get) }
         }
     }
 }

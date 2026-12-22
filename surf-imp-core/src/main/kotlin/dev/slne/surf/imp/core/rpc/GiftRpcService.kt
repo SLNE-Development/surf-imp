@@ -38,6 +38,9 @@ interface GiftRpcService {
     /** Whether [sender] already gave [recipient] a gift, open or collected. */
     suspend fun hasGifted(sender: UUID, recipient: UUID): Boolean
 
+    /** How many gifts each player was given, open and collected; players without a gift are missing. */
+    suspend fun receivedCounts(): Map<UUID, Int>
+
     /**
      * Stores a new open gift.
      *

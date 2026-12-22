@@ -88,7 +88,15 @@ object Operations {
 
     /** The players whose gift from [sender] still waits for the microservice. */
     fun pendingRecipients(sender: UUID): Set<UUID> =
-        journal.pending().filter { it.player == sender }.mapNotNullTo(mutableSetOf()) { (it.op as? PendingOp.Send)?.recipient }
+        journal.pending().filter { it.player == sender }.mapNotNullTo(mutableSetOf(), ::sendRecipient)
+
+    /**
+     * The recipient of every gift that still waits for the microservice, whoever sent it; repeated if there are
+     * several for the same player.
+     */
+    fun pendingSendRecipients(): List<UUID> = journal.pending().mapNotNull(::sendRecipient)
+
+    private fun sendRecipient(entry: JournalEntry): UUID? = (entry.op as? PendingOp.Send)?.recipient
 
     /**
      * Writes [op] to the journal, then runs [take], which removes the items concerned from [player], saves the

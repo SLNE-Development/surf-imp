@@ -2,6 +2,7 @@ package dev.slne.surf.imp.microservice.db.repository
 
 import dev.slne.surf.database.libs.org.jetbrains.exposed.v1.core.ResultRow
 import dev.slne.surf.database.libs.org.jetbrains.exposed.v1.core.and
+import dev.slne.surf.database.libs.org.jetbrains.exposed.v1.core.count
 import dev.slne.surf.database.libs.org.jetbrains.exposed.v1.core.eq
 import dev.slne.surf.database.libs.org.jetbrains.exposed.v1.core.isNotNull
 import dev.slne.surf.database.libs.org.jetbrains.exposed.v1.core.isNull
@@ -106,6 +107,16 @@ object GiftRepository {
         GiftsTable.select(GiftsTable.id)
             .where { (GiftsTable.recipient eq recipient) and GiftsTable.collectedAt.isNull() }
             .count()
+    }
+
+    /** Number of gifts, open and collected, of every recipient. */
+    suspend fun countByRecipient(): Map<UUID, Int> = suspendTransaction {
+        val gifts = GiftsTable.id.count()
+        GiftsTable.select(GiftsTable.recipient, gifts)
+            .groupBy(GiftsTable.recipient)
+            .map { it[GiftsTable.recipient] to it[gifts].toInt() }
+            .toList()
+            .toMap()
     }
 
     suspend fun updateLock(id: ULong, token: UUID?, until: Instant?) = suspendTransaction {

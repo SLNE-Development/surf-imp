@@ -162,6 +162,15 @@ random-recipient:
 The playtime is the total of all listed servers in the last `within-days` days. The sender and everyone they
 already gave a gift are never drawn. The list of active players is refreshed every five minutes.
 
+Players with the fewest gifts are drawn first, by chance among equals: nobody is drawn for a second gift while
+another eligible player has none. Every gift counts, also those sent by name; withdrawn gifts do not. A drawn
+player counts as given while the sender packs the gift, but only on that server, so two servers drawing at the
+same moment can pick the same player.
+
+With `exclude-banned`, every drawn player is checked for a ban right then; if there is one, the next player is
+drawn. A player found banned is skipped for five minutes without asking again, so after an unban it can take
+that long until they can be drawn.
+
 ### 10. Check
 
 1. `/imp info` shows the collect date, the end date and the linked NPC.

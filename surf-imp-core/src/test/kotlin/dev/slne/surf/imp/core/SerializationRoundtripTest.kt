@@ -77,6 +77,13 @@ class SerializationRoundtripTest {
     }
 
     @Test
+    fun `received counts`() {
+        val counts = mapOf(sender to 1, recipient to 10)
+        assertEquals(counts, roundtrip(counts))
+        assertEquals(emptyMap(), roundtrip(emptyMap<UUID, Int>()))
+    }
+
+    @Test
     fun `schedule without date`() {
         assertEquals(CollectSchedule(null, false), roundtrip(CollectSchedule(null, false)))
     }

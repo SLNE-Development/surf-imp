@@ -203,6 +203,25 @@ class GiftRpcServiceImplTest {
         assertEquals(1, service.findSent(sender).single().itemCount)
     }
 
+    @Test
+    fun `received gifts are counted per recipient until they are withdrawn`(): Unit = runBlocking {
+        assertEquals(emptyMap(), service.receivedCounts())
+        val other = UUID.randomUUID()
+        val collected = createdId()
+        service.create(UUID.randomUUID(), other, "Carol", recipient, "Bob", items, 1, false, "")
+        val withdrawn = assertIs<CreateGiftResult.Success>(
+            service.create(UUID.randomUUID(), sender, "Alice", other, "Carol", items, 1, false, ""),
+        ).giftId
+        openCollecting()
+        service.collect(UUID.randomUUID(), collected, recipient)
+        assertEquals(mapOf(recipient to 2, other to 1), service.receivedCounts())
+
+        val lock = assertIs<BeginEditResult.Success>(service.beginEdit(withdrawn, sender))
+        service.withdraw(UUID.randomUUID(), withdrawn, lock.lockToken)
+
+        assertEquals(mapOf(recipient to 2), service.receivedCounts())
+    }
+
     private companion object {
         @BeforeAll
         @JvmStatic

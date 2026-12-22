@@ -12,17 +12,22 @@ import dev.slne.surf.imp.paper.config.RandomRecipientConfig
 import dev.slne.surf.imp.paper.journal.Operations
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
 import org.bukkit.Bukkit
 import java.time.LocalDateTime
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 /**
- * Draws random recipients from the players who were active lately, as set in [RandomRecipientConfig]. Playtime
- * comes from surf-core, bans from the optional plugin surf-punish.
+ * Draws random recipients from the players who were active lately, as set in [RandomRecipientConfig]; those who
+ * were given the fewest gifts come first. Playtime comes from surf-core, bans from the optional plugin
+ * surf-punish.
  */
 object RandomRecipients {
 
@@ -32,6 +37,15 @@ object RandomRecipients {
 
     /** How long the active players are reused, so repeated draws do not sum up a week of sessions each time. */
     private val CACHE_DURATION = 5.minutes
+
+    /** How long looking up bans and names may keep the following draws waiting. */
+    private val DRAW_TIMEOUT = 15.seconds
+
+    private val reservations = Reservations()
+    private val knownBans = KnownBans(5.minutes)
+
+    /** Held from counting the gifts to reserving the drawn player, so the next draw counts the reservation. */
+    private val drawLock = Mutex()
 
     private class ActivePlayers(
         val config: RandomRecipientConfig,
@@ -57,7 +71,8 @@ object RandomRecipients {
     private var cache: ActivePlayers? = null
 
     sealed interface Result {
-        data class Drawn(val recipient: RecipientDraw.Recipient) : Result
+        /** The caller must release [reservation] once the gift was submitted or given up. */
+        class Drawn(val recipient: RecipientDraw.Recipient, val reservation: Reservations.Reservation) : Result
 
         /** Nobody fulfils the conditions, or the sender already gave all of them a gift. */
         data object Nobody : Result
@@ -94,18 +109,21 @@ object RandomRecipients {
     suspend fun draw(sender: UUID): Result {
         if (!isAvailable()) return Result.Unavailable
         val config = ImpConfig.getConfig().randomRecipient
-        // Before asking for the sent gifts: a gift that is stored in between is then part of at least one of them.
-        val pending = Operations.pendingRecipients(sender)
-        val sent = rpcCall { giftRpc.findSent(sender) } as? RpcOutcome.Ok ?: return Result.Unavailable
-        val excluded = sent.value.mapTo(mutableSetOf(sender)) { it.recipient } + pending
-
         return try {
-            val recipient = RecipientDraw.draw(
-                activePlayers(config), excluded, Random.Default,
-                isBanned = { config.excludeBanned && BanLookup.isBanned(it) },
-                nameOf = { SurfCoreApi.player(it).lastKnownName() },
-            )
-            if (recipient == null) Result.Nobody else Result.Drawn(recipient)
+            val candidates = activePlayers(config)
+            drawLock.withLock {
+                // Inside the lock: the sender may have sent a gift while this draw was waiting.
+                val excluded = excludedFor(sender) ?: return@withLock Result.Unavailable
+                val received = receivedCounts() ?: return@withLock Result.Unavailable
+                val recipient = withTimeout(DRAW_TIMEOUT) {
+                    RecipientDraw.draw(
+                        candidates, excluded, received, Random.Default,
+                        isBanned = { config.excludeBanned && knownBans.isBanned(it) { id -> BanLookup.isBanned(id) } },
+                        nameOf = { SurfCoreApi.player(it).lastKnownName() },
+                    )
+                } ?: return@withLock Result.Nobody
+                Result.Drawn(recipient, reservations.reserve(recipient.id))
+            }
         } catch (e: TimeoutCancellationException) {
             unavailable(e)
         } catch (e: CancellationException) {
@@ -116,6 +134,25 @@ object RandomRecipients {
             // An incompatible version of surf-core or surf-punish.
             unavailable(e)
         }
+    }
+
+    /** [sender] and everyone they already gave a gift; null if the microservice does not answer. */
+    private suspend fun excludedFor(sender: UUID): Set<UUID>? {
+        // Before asking for the sent gifts: a gift that is stored in between is then part of at least one of them.
+        val pending = Operations.pendingRecipients(sender)
+        val sent = rpcCall { giftRpc.findSent(sender) } as? RpcOutcome.Ok ?: return null
+        return sent.value.mapTo(mutableSetOf(sender)) { it.recipient } + pending
+    }
+
+    /**
+     * The gifts of every player, including those being packed or sent on this server; null if the microservice
+     * does not answer.
+     */
+    private suspend fun receivedCounts(): Map<UUID, Int>? {
+        // In the order a gift passes through, so one that moves on in between is counted twice rather than never.
+        val underway = reservations.recipients() + Operations.pendingSendRecipients()
+        val stored = rpcCall { giftRpc.receivedCounts() } as? RpcOutcome.Ok ?: return null
+        return stored.value.toMutableMap().apply { underway.forEach { merge(it, 1, Int::plus) } }
     }
 
     private fun unavailable(cause: Throwable): Result {

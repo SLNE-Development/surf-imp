@@ -12,6 +12,7 @@ import dev.slne.surf.imp.paper.i18n.translate
 import dev.slne.surf.imp.paper.journal.Operations
 import dev.slne.surf.imp.paper.journal.PendingOp
 import dev.slne.surf.imp.paper.plugin
+import dev.slne.surf.imp.paper.random.Reservations
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.withContext
@@ -46,13 +47,16 @@ object GiftEditor {
         val recipient: UUID
         val recipientName: String
 
-        /** @property secret whether the recipient was drawn at random; the sender learns who it is after sending */
+        /** @property reservation held while the editor is open if the recipient was drawn at random, otherwise null */
         class New(
             override val recipient: UUID,
             override val recipientName: String,
             val message: String,
-            val secret: Boolean,
-        ) : Mode
+            val reservation: Reservations.Reservation?,
+        ) : Mode {
+            /** Whether the recipient was drawn at random; the sender learns who it is after sending. */
+            val secret get() = reservation != null
+        }
 
         class Edit(val gift: Gift, val lockToken: UUID) : Mode {
             override val recipient get() = gift.recipient
@@ -158,18 +162,23 @@ object GiftEditor {
     @Volatile
     private var stopping = false
 
-    /** Opens an empty editor for a new gift; must run on the player's thread. */
+    /**
+     * Opens an empty editor for a new gift; must run on the player's thread. Once it opened, the editor
+     * releases [reservation] when it closes.
+     *
+     * @return false if the editor did not open
+     */
     fun openNew(
         player: Player,
         recipient: UUID,
         recipientName: String,
         anonymous: Boolean,
         message: String,
-        secret: Boolean = false,
-    ) {
-        val holder = Holder(Mode.New(recipient, recipientName, message, secret), anonymous, player.language())
+        reservation: Reservations.Reservation? = null,
+    ): Boolean {
+        val holder = Holder(Mode.New(recipient, recipientName, message, reservation), anonymous, player.language())
         holder.renderButtons()
-        show(player, holder)
+        return show(player, holder)
     }
 
     /** False if the editor did not open, e.g. because another plugin cancelled it or the player left. */
@@ -214,7 +223,15 @@ object GiftEditor {
         if (holder.handled) return
         holder.handled = true
         sessions.remove(player.uniqueId, holder)
+        try {
+            finish(player, holder)
+        } finally {
+            // Only now: a gift that is being sent is in the journal and counts from there.
+            (holder.mode as? Mode.New)?.reservation?.release()
+        }
+    }
 
+    private fun finish(player: Player, holder: Holder) {
         val mode = holder.mode
         val op = operation(player, holder, holder.closeAction)
         if (op == null) {

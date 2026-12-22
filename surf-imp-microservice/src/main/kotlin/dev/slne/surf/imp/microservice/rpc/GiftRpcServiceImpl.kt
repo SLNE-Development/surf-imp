@@ -42,6 +42,8 @@ class GiftRpcServiceImpl(private val clock: ImpClock, private val schedule: Sche
 
     override suspend fun hasGifted(sender: UUID, recipient: UUID): Boolean = GiftRepository.exists(sender, recipient)
 
+    override suspend fun receivedCounts(): Map<UUID, Int> = GiftRepository.countByRecipient()
+
     override suspend fun create(
         operationId: UUID,
         sender: UUID,

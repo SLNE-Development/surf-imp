@@ -12,19 +12,24 @@ object RecipientDraw {
         playtime.filterValues { it > 0 && it >= minSeconds }.keys
 
     /**
-     * Draws one of [candidates], each with the same chance. Players in [excluded], banned players and players
-     * without a usable name are skipped. [isBanned] and [nameOf] are only asked for players that were drawn.
+     * Draws one of the [candidates] with the fewest gifts in [received], each with the same chance. Players in
+     * [excluded], banned players and players without a usable name are skipped; if that leaves nobody, those
+     * with the next higher number of gifts follow. [isBanned] and [nameOf] are only asked for players that were
+     * drawn.
      *
+     * @param received gifts per player; a missing player has none
      * @return null if nobody is left
      */
     suspend fun draw(
         candidates: Set<UUID>,
         excluded: Set<UUID>,
+        received: Map<UUID, Int>,
         random: Random,
         isBanned: suspend (UUID) -> Boolean,
         nameOf: suspend (UUID) -> String?,
     ): Recipient? {
-        for (id in (candidates - excluded).shuffled(random)) {
+        // The sort is stable, so players with equally many gifts stay shuffled.
+        for (id in (candidates - excluded).shuffled(random).sortedBy { received[it] ?: 0 }) {
             if (isBanned(id)) continue
             val name = nameOf(id)
             if (name.isNullOrBlank() || name.length > GiftLimits.MAX_NAME_LENGTH) continue

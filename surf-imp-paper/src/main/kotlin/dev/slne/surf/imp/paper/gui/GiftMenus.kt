@@ -228,15 +228,22 @@ object GiftMenus {
             if (schedule !is RpcOutcome.Ok) return@launch player.sendTranslated("imp.common.unavailable")
             if (schedule.value.ended) return@launch player.sendTranslated("imp.gift.create-ended")
 
-            val recipient = when (val result = RandomRecipients.draw(player.uniqueId)) {
-                is RandomRecipients.Result.Drawn -> result.recipient
+            val drawn = when (val result = RandomRecipients.draw(player.uniqueId)) {
+                is RandomRecipients.Result.Drawn -> result
                 RandomRecipients.Result.Nobody -> return@launch player.sendTranslated("imp.gift.random-nobody")
                 RandomRecipients.Result.Unavailable -> return@launch player.sendTranslated("imp.common.unavailable")
             }
-            if (!player.isOnline) return@launch
-            withContext(plugin.entityDispatcher(player)) {
-                player.closeDialog()
-                GiftEditor.openNew(player, recipient.id, recipient.name, anonymous, message, secret = true)
+            var opened = false
+            try {
+                if (!player.isOnline) return@launch
+                withContext(plugin.entityDispatcher(player)) {
+                    player.closeDialog()
+                    val (id, name) = drawn.recipient
+                    opened = GiftEditor.openNew(player, id, name, anonymous, message, drawn.reservation)
+                }
+            } finally {
+                // Once opened, the editor releases it when it closes.
+                if (!opened) drawn.reservation.release()
             }
         }
     }
