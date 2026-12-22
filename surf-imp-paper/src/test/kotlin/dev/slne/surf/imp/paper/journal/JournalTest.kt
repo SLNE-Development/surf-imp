@@ -5,12 +5,17 @@ import dev.slne.surf.imp.api.result.SaveGiftResult
 import dev.slne.surf.imp.api.result.WithdrawGiftResult
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.IOException
 import java.nio.file.Path
 import java.util.UUID
+import kotlin.io.path.createDirectory
+import kotlin.io.path.createFile
+import kotlin.io.path.deleteExisting
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.writeText
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 
@@ -64,6 +69,24 @@ class JournalTest {
         assertNull(Journal(directory) { file, _ -> unreadable.add(file) }[id])
         assertEquals(1, unreadable.size)
         assertEquals(1, directory.listDirectoryEntries().size)
+    }
+
+    @Test
+    fun `an entry that cannot be replaced or removed stays as it was`() {
+        val journal = Journal(directory)
+        val id = UUID.randomUUID()
+        journal.put(JournalEntry(id, player, parcel = listOf(stored)))
+
+        // Directories in the place of the files make every write and delete fail.
+        directory.resolve("$id.tmp").createDirectory()
+        assertFailsWith<IOException> { journal.put(JournalEntry(id, player, parcel = listOf(removed))) }
+        assertContentEquals(stored, journal.parcels(player).single().parcel.single())
+        assertContentEquals(stored, Journal(directory).parcels(player).single().parcel.single())
+
+        directory.resolve("$id.json").deleteExisting()
+        directory.resolve("$id.json").createDirectory().resolve("blocker").createFile()
+        assertFailsWith<IOException> { journal.remove(id) }
+        assertContentEquals(stored, journal.parcels(player).single().parcel.single())
     }
 
     @Test

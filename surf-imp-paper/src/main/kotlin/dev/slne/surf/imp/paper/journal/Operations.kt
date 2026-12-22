@@ -89,23 +89,25 @@ object Operations {
 
     /**
      * Writes [op] to the journal, then runs [take], which removes the items concerned from [player], saves the
-     * player and carries the operation out. Must run on the player's thread. False if the journal could not be
-     * written; [take] did not run then.
+     * player and carries the operation out. Must run on the player's thread.
+     *
+     * @return completes after the first attempt, whether or not the microservice answered (see [isPending]);
+     * null if the journal could not be written, [take] did not run then
      */
-    fun submit(player: Player, op: PendingOp, take: () -> Unit = {}): Boolean {
+    fun submit(player: Player, op: PendingOp, take: () -> Unit = {}): Job? {
         val id = UUID.randomUUID()
         try {
             journal.put(JournalEntry(id, player.uniqueId, op = op))
         } catch (e: Exception) {
             log.atSevere().withCause(e).log("Could not write the journal of %s", player.name)
             player.sendTranslated("imp.common.error")
-            return false
+            return null
         }
         take()
         player.saveData()
         // Nothing can be launched while the plugin is disabled; shutdown() takes care of it then.
-        if (plugin.isEnabled) plugin.launch { run(id, report = true) }
-        return true
+        if (!plugin.isEnabled) return Job().apply { complete() }
+        return plugin.launch { run(id, report = true) }
     }
 
     /** Returns [items] to [player], now or as soon as there is room. Must run on the player's thread. */
@@ -128,21 +130,35 @@ object Operations {
     fun handOut(player: Player): Boolean {
         // Items given to a dead player are lost on respawn.
         if (player.isDead) return false
-        var handedOut = false
-        journal.parcels(player.uniqueId).forEach { entry ->
+        // Not any { }: it would stop at the first parcel that was handed out.
+        val handedOut = journal.parcels(player.uniqueId).count { handOut(player, it) } > 0
+        if (handedOut) player.saveData()
+        return handedOut
+    }
+
+    /**
+     * Puts the parcel [entry] into the inventory of [player], as far as it fits. If the journal cannot be
+     * updated, the inventory is put back: the parcel is still in the journal and would be handed out again.
+     */
+    private fun handOut(player: Player, entry: JournalEntry): Boolean {
+        val inventory = player.inventory
+        val before = inventory.storageContents.map { it?.clone() }.toTypedArray()
+        try {
             val items = entry.parcel.flatMap(GiftItems::decode)
             val amount = items.sumOf { it.amount }
-            val rest = player.inventory.addItem(*items.map(ItemStack::clone).toTypedArray()).values.toList()
-            if (rest.sumOf { it.amount } == amount && amount > 0) return@forEach
+            val rest = inventory.addItem(*items.map(ItemStack::clone).toTypedArray()).values.toList()
+            if (rest.sumOf { it.amount } == amount && amount > 0) return false
             if (rest.isEmpty()) {
                 journal.remove(entry.id)
             } else {
                 journal.put(JournalEntry(entry.id, entry.player, parcel = listOf(GiftItems.encode(rest))))
             }
-            handedOut = true
+            return true
+        } catch (e: Exception) {
+            inventory.storageContents = before
+            log.atSevere().withCause(e).log("Could not hand out journal entry %s to %s", entry.id, player.name)
+            return false
         }
-        if (handedOut) player.saveData()
-        return handedOut
     }
 
     private suspend fun tick() {

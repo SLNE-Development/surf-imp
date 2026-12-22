@@ -50,7 +50,10 @@ class Journal(private val directory: Path, onUnreadable: (Path, Exception) -> Un
         }
     }
 
-    /** Adds [entry] or replaces the one with its id. It is on disk when this returns. */
+    /**
+     * Adds [entry] or replaces the one with its id. It is on disk when this returns; if this throws, the
+     * journal is unchanged.
+     */
     @Synchronized
     fun put(entry: JournalEntry) {
         val temporary = directory.resolve("${entry.id}.tmp")
@@ -64,6 +67,7 @@ class Journal(private val directory: Path, onUnreadable: (Path, Exception) -> Un
         entries[entry.id] = entry
     }
 
+    /** Removes the entry [id]; if this throws, the journal is unchanged. */
     @Synchronized
     fun remove(id: UUID) {
         Files.deleteIfExists(file(id))

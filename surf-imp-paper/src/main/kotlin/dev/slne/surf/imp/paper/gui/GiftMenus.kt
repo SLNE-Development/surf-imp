@@ -366,7 +366,8 @@ object GiftMenus {
                             playerCallback { player ->
                                 plugin.launch {
                                     GiftService.collect(player, gift)
-                                    if (player.isOnline) openReceived(player)
+                                    // Without an answer yet, the list would still offer the gift.
+                                    if (player.isConnected && !Operations.isPending(gift.id)) openReceived(player)
                                 }
                             }
                         }

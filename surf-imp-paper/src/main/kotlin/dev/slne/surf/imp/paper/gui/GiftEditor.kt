@@ -157,9 +157,11 @@ object GiftEditor {
         show(player, holder)
     }
 
-    /** False if the editor did not open, e.g. because another plugin cancelled it. */
+    /** False if the editor did not open, e.g. because another plugin cancelled it or the player left. */
     private fun show(player: Player, holder: Holder): Boolean {
-        if (stopping) return false
+        // The entity dispatcher also runs for a player who just left. Their view would "open" but never close,
+        // and its lock would be refreshed forever. Not isOnline: it is still true then, and again after a rejoin.
+        if (stopping || !player.isConnected) return false
         player.openInventory(holder.view)
         val shown = player.openInventory.topInventory.holder === holder
         if (shown) sessions[player.uniqueId] = holder
@@ -222,9 +224,14 @@ object GiftEditor {
             if (holder.closeAction == CloseAction.BACK) GiftMenus.openMain(player)
             return
         }
-        val submitted = Operations.submit(player, op)
-        if (!submitted) Operations.give(player, holder.added())
-        if (submitted && mode is Mode.Edit && holder.closeAction == CloseAction.BACK) GiftMenus.openSent(player)
+        val attempt = Operations.submit(player, op) ?: return Operations.give(player, holder.added())
+        if (mode is Mode.Edit && holder.closeAction == CloseAction.BACK) {
+            plugin.launch {
+                // The list would still show the gift as it was before.
+                attempt.join()
+                if (player.isConnected && !Operations.isPending(mode.gift.id)) GiftMenus.openSent(player)
+            }
+        }
     }
 
     /** What closing the editor with [action] asks of the microservice; null if it only returns the items. */
@@ -285,7 +292,7 @@ object GiftEditor {
             holder.handled = true
 
             val op = operation(player, holder, CloseAction.NONE)
-            if (op == null || !Operations.submit(player, op)) Operations.give(player, holder.added())
+            if (op == null || Operations.submit(player, op) == null) Operations.give(player, holder.added())
             holder.view.clear()
             player.closeInventory()
         }
