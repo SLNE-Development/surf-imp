@@ -106,6 +106,8 @@ imp.command.npc.already-linked: '<info-prefix/><info>The NPC </info><var>{npc}</
 imp.command.npc.not-linked: '<error-prefix/><error>The NPC </error><var>{npc}</var><error> is not an imp.</error>'
 imp.command.info.npc-none: '<key>Imp NPCs: </key><var>none</var>'
 imp.command.info.npc: '<key>Imp NPCs: </key><var>{npcs}</var>'
+imp.command.reload.success: '<success-prefix/><success>The config was reloaded.</success>'
+imp.command.reload.failed: '<error-prefix/><error>The config could not be loaded, the previous one stays active. See the console for details.</error>'
 
 # Gift package and book
 imp.package.name: '<primary><bold>✦ Secret Santa gift ✦</bold></primary>'
