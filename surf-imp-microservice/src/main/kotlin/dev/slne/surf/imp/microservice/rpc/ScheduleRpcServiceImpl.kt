@@ -1,5 +1,6 @@
 package dev.slne.surf.imp.microservice.rpc
 
+import dev.slne.surf.api.core.util.logger
 import dev.slne.surf.imp.api.gift.CollectSchedule
 import dev.slne.surf.imp.api.gift.GiftStats
 import dev.slne.surf.imp.core.rpc.ScheduleRpcService
@@ -12,6 +13,8 @@ import java.time.format.DateTimeParseException
 
 /** Microservice side of [ScheduleRpcService]; the dates are stored in the settings table. */
 class ScheduleRpcServiceImpl(private val clock: ImpClock) : ScheduleRpcService {
+
+    private val log = logger()
 
     override suspend fun getSchedule(): CollectSchedule {
         val collectFrom = date(SettingsRepository.COLLECT_FROM)
@@ -43,10 +46,12 @@ class ScheduleRpcServiceImpl(private val clock: ImpClock) : ScheduleRpcService {
     /** Whether no new gifts can be created anymore. */
     suspend fun hasEnded(): Boolean = GiftRules.hasEnded(date(SettingsRepository.CREATE_UNTIL), clock.now())
 
+    /** The date stored under [key]; null if there is none or it is unreadable, which is logged. */
     private suspend fun date(key: String): Instant? = SettingsRepository.get(key)?.let {
         try {
             Instant.parse(it)
         } catch (_: DateTimeParseException) {
+            log.atSevere().log("Setting '%s' holds no date and is ignored: '%s'", key, it)
             null
         }
     }

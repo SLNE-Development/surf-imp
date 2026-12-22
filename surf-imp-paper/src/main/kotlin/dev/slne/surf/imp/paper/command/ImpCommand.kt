@@ -62,7 +62,7 @@ fun impCommand() = commandTree("imp") {
         }
     }
 
-    // end <yyyy-MM-ddTHH:mm|none>: from then on no new gifts
+    // end <yyyy-MM-ddTHH:mm|none>: from then on no new gifts and no changes
     literalArgument("end") {
         withPermission(ImpPermissions.COMMAND_END)
         greedyStringArgument("date") {
@@ -99,13 +99,12 @@ private inline fun Audience.parseDate(input: String, invalid: () -> Nothing): In
 
 private suspend fun Audience.setEnd(input: String) {
     val createUntil = parseDate(input) { return }
-    if (rpcCall { scheduleRpc.setCreateUntil(createUntil) } !is RpcOutcome.Ok) {
-        return sendTranslated("imp.common.unavailable")
-    }
-    if (createUntil == null) {
-        sendTranslated("imp.command.end.cleared")
-    } else {
-        sendTranslated("imp.command.end.set", "date" to DateInput.format(createUntil))
+    val schedule = rpcCall { scheduleRpc.setCreateUntil(createUntil) } as? RpcOutcome.Ok
+        ?: return sendTranslated("imp.common.unavailable")
+    when {
+        createUntil == null -> sendTranslated("imp.command.end.cleared")
+        schedule.value.ended -> sendTranslated("imp.command.end.set-passed", "date" to DateInput.format(createUntil))
+        else -> sendTranslated("imp.command.end.set", "date" to DateInput.format(createUntil))
     }
 }
 

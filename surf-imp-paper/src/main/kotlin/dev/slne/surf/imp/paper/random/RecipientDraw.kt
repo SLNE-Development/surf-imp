@@ -11,6 +11,10 @@ object RecipientDraw {
     fun eligible(playtime: Map<UUID, Long>, minSeconds: Long): Set<UUID> =
         playtime.filterValues { it > 0 && it >= minSeconds }.keys
 
+    /** The gifts per player: those [stored] plus one for each entry of [underway], which may name a player repeatedly. */
+    fun countGifts(stored: Map<UUID, Int>, underway: List<UUID>): Map<UUID, Int> =
+        stored.toMutableMap().apply { underway.forEach { merge(it, 1, Int::plus) } }
+
     /**
      * Draws one of the [candidates] with the fewest gifts in [received], each with the same chance. Players in
      * [excluded], banned players and players without a usable name are skipped; if that leaves nobody, those

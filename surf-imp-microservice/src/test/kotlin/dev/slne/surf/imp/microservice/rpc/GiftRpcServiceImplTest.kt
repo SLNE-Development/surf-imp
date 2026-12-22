@@ -23,7 +23,9 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.testcontainers.DockerClientFactory
 import org.testcontainers.containers.PostgreSQLContainer
+import java.time.Clock
 import java.time.Instant
+import java.time.ZoneOffset
 import java.util.UUID
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -135,6 +137,29 @@ class GiftRpcServiceImplTest {
     }
 
     @Test
+    fun `until the end date gifts can be created and changed`(): Unit = runBlocking {
+        val end = Instant.parse("2026-12-30T00:00:00Z")
+        suspend fun at(now: Instant, test: suspend (GiftRpcServiceImpl) -> Unit) {
+            val clock = ImpClock(Clock.fixed(now, ZoneOffset.UTC))
+            test(GiftRpcServiceImpl(clock, ScheduleRpcServiceImpl(clock)))
+        }
+        schedule.setCreateUntil(end)
+
+        at(end.minusMillis(1)) { service ->
+            val created = service.create(UUID.randomUUID(), sender, "Alice", recipient, "Bob", items, 1, false, "")
+            val id = assertIs<CreateGiftResult.Success>(created).giftId
+            val lock = assertIs<BeginEditResult.Success>(service.beginEdit(id, sender))
+            val saved = service.saveEdit(UUID.randomUUID(), id, lock.lockToken, byteArrayOf(9), 1, false, "")
+            assertEquals(SaveGiftResult.Saved, saved)
+        }
+        at(end) { service ->
+            val other = UUID.randomUUID()
+            val created = service.create(UUID.randomUUID(), sender, "Alice", other, "Carol", items, 1, false, "")
+            assertEquals(CreateGiftResult.Ended, created)
+        }
+    }
+
+    @Test
     fun `a gift stored before the end date is still confirmed afterwards`(): Unit = runBlocking {
         val operation = UUID.randomUUID()
         val first = create(operation)
@@ -213,7 +238,7 @@ class GiftRpcServiceImplTest {
             service.create(UUID.randomUUID(), sender, "Alice", other, "Carol", items, 1, false, ""),
         ).giftId
         openCollecting()
-        service.collect(UUID.randomUUID(), collected, recipient)
+        assertIs<CollectGiftResult.Success>(service.collect(UUID.randomUUID(), collected, recipient))
         assertEquals(mapOf(recipient to 2, other to 1), service.receivedCounts())
 
         val lock = assertIs<BeginEditResult.Success>(service.beginEdit(withdrawn, sender))

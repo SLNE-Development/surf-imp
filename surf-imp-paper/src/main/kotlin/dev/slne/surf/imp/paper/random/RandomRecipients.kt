@@ -2,6 +2,7 @@ package dev.slne.surf.imp.paper.random
 
 import dev.slne.surf.api.core.util.logger
 import dev.slne.surf.core.api.SurfCoreApi
+import dev.slne.surf.core.api.feature.SurfFeatures
 import dev.slne.surf.core.api.playtime.SurfPlaytimeApi
 import dev.slne.surf.core.api.playtime.session.PlaytimeFilter
 import dev.slne.surf.imp.core.client.rpc.RpcOutcome
@@ -11,7 +12,8 @@ import dev.slne.surf.imp.paper.config.ImpConfig
 import dev.slne.surf.imp.paper.config.RandomRecipientConfig
 import dev.slne.surf.imp.paper.journal.Operations
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
@@ -38,7 +40,10 @@ object RandomRecipients {
     /** How long the active players are reused, so repeated draws do not sum up a week of sessions each time. */
     private val CACHE_DURATION = 5.minutes
 
-    /** How long looking up bans and names may keep the following draws waiting. */
+    /** How long loading the playtime may take, including the wait for another draw that is loading it. */
+    private val PLAYTIME_TIMEOUT = 30.seconds
+
+    /** How long a draw may take, including the wait for the draws before it. */
     private val DRAW_TIMEOUT = 15.seconds
 
     private val reservations = Reservations()
@@ -53,19 +58,8 @@ object RandomRecipients {
         val players: Set<UUID>,
     )
 
-    /** False if surf-core runs without its playtime feature. */
-    private val playtimeAvailable by lazy {
-        try {
-            SurfPlaytimeApi.INSTANCE
-            true
-        } catch (e: Exception) {
-            log.atWarning().withCause(e).log("surf-core offers no playtime")
-            false
-        } catch (e: LinkageError) {
-            log.atWarning().withCause(e).log("surf-core offers no playtime")
-            false
-        }
-    }
+    /** Held while loading [cache], so draws at the same time load it only once. */
+    private val cacheLock = Mutex()
 
     @Volatile
     private var cache: ActivePlayers? = null
@@ -101,7 +95,7 @@ object RandomRecipients {
     }
 
     private fun missing(config: RandomRecipientConfig): List<String> = buildList {
-        if (!playtimeAvailable) add("playtime feature of surf-core")
+        if (!SurfFeatures.isEnabled("playtime")) add("playtime feature of surf-core")
         if (config.excludeBanned && !Bukkit.getPluginManager().isPluginEnabled(PUNISH_PLUGIN)) add(PUNISH_PLUGIN)
     }
 
@@ -109,29 +103,30 @@ object RandomRecipients {
     suspend fun draw(sender: UUID): Result {
         if (!isAvailable()) return Result.Unavailable
         val config = ImpConfig.getConfig().randomRecipient
+        var reservation: Reservations.Reservation? = null
         return try {
             val candidates = activePlayers(config)
-            drawLock.withLock {
-                // Inside the lock: the sender may have sent a gift while this draw was waiting.
-                val excluded = excludedFor(sender) ?: return@withLock Result.Unavailable
-                val received = receivedCounts() ?: return@withLock Result.Unavailable
-                val recipient = withTimeout(DRAW_TIMEOUT) {
-                    RecipientDraw.draw(
+            withTimeout(DRAW_TIMEOUT) {
+                drawLock.withLock {
+                    // Inside the lock: the sender may have sent a gift while this draw was waiting.
+                    val excluded = excludedFor(sender) ?: return@withLock Result.Unavailable
+                    val received = receivedCounts() ?: return@withLock Result.Unavailable
+                    val recipient = RecipientDraw.draw(
                         candidates, excluded, received, Random.Default,
                         isBanned = { config.excludeBanned && knownBans.isBanned(it) { id -> BanLookup.isBanned(id) } },
                         nameOf = { SurfCoreApi.player(it).lastKnownName() },
-                    )
-                } ?: return@withLock Result.Nobody
-                Result.Drawn(recipient, reservations.reserve(recipient.id))
+                    ) ?: return@withLock Result.Nobody
+                    Result.Drawn(recipient, reservations.reserve(recipient.id).also { reservation = it })
+                }
             }
-        } catch (e: TimeoutCancellationException) {
-            unavailable(e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            unavailable(e)
-        } catch (e: LinkageError) {
-            // An incompatible version of surf-core or surf-punish.
+        } catch (e: Throwable) {
+            // The timeout can still strike right after the player was reserved.
+            reservation?.release()
+            if (e is VirtualMachineError) throw e
+            // Only rethrown if this coroutine was cancelled, not for a timeout or a cancelled lookup.
+            if (e is CancellationException) currentCoroutineContext().ensureActive()
+            // Any Throwable: surf-rabbitmq reports errors it cannot rebuild as one, and an incompatible
+            // version of surf-core or surf-punish causes a LinkageError.
             unavailable(e)
         }
     }
@@ -152,7 +147,7 @@ object RandomRecipients {
         // In the order a gift passes through, so one that moves on in between is counted twice rather than never.
         val underway = reservations.recipients() + Operations.pendingSendRecipients()
         val stored = rpcCall { giftRpc.receivedCounts() } as? RpcOutcome.Ok ?: return null
-        return stored.value.toMutableMap().apply { underway.forEach { merge(it, 1, Int::plus) } }
+        return RecipientDraw.countGifts(stored.value, underway)
     }
 
     private fun unavailable(cause: Throwable): Result {
@@ -160,8 +155,15 @@ object RandomRecipients {
         return Result.Unavailable
     }
 
-    private suspend fun activePlayers(config: RandomRecipientConfig): Set<UUID> {
-        cache?.takeIf { it.config == config && it.loadedAt.elapsedNow() < CACHE_DURATION }?.let { return it.players }
+    private suspend fun activePlayers(config: RandomRecipientConfig): Set<UUID> = cachedPlayers(config)
+        ?: withTimeout(PLAYTIME_TIMEOUT) {
+            cacheLock.withLock { cachedPlayers(config) ?: loadActivePlayers(config) }
+        }
+
+    private fun cachedPlayers(config: RandomRecipientConfig): Set<UUID>? =
+        cache?.takeIf { it.config == config && it.loadedAt.elapsedNow() < CACHE_DURATION }?.players
+
+    private suspend fun loadActivePlayers(config: RandomRecipientConfig): Set<UUID> {
         // PlaytimeFilter uses the local clock of the server.
         val now = LocalDateTime.now()
         val from = now.minusDays(config.withinDays.coerceAtLeast(1).toLong())

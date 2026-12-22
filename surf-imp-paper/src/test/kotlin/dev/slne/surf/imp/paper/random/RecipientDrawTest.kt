@@ -63,6 +63,12 @@ class RecipientDrawTest {
     }
 
     @Test
+    fun `every gift underway counts on top of the stored ones`() {
+        val counts = RecipientDraw.countGifts(mapOf(alice to 2, carol to 1), listOf(alice, bob, bob))
+        assertEquals(mapOf(alice to 3, bob to 2, carol to 1), counts)
+    }
+
+    @Test
     fun `gifts are spread evenly`() {
         val received = mutableMapOf<UUID, Int>()
         repeat(30) { seed -> received.merge(draw(received = received, random = Random(seed))!!.id, 1, Int::plus) }

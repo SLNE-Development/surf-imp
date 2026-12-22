@@ -1,13 +1,17 @@
 package dev.slne.surf.imp.core.client.rpc
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import java.util.concurrent.TimeoutException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertSame
+import kotlin.time.Duration.Companion.milliseconds
 
 /** Verifies that [rpcCall] turns failures into [RpcOutcome.Unavailable] without hiding cancellation. */
 class RpcCallTest {
@@ -34,9 +38,26 @@ class RpcCallTest {
     }
 
     @Test
-    fun `cancellation is rethrown`() {
-        assertFailsWith<CancellationException> {
-            runBlocking { rpcCall<Int> { throw CancellationException("cancelled") } }
+    fun `an error that is no Exception gives Unavailable`() = runBlocking {
+        val failure = Throwable("rebuilt from the microservice")
+        assertSame(failure, assertIs<RpcOutcome.Unavailable>(rpcCall<Int> { throw failure }).cause)
+    }
+
+    @Test
+    fun `an error of the virtual machine is rethrown`() {
+        assertFailsWith<OutOfMemoryError> { runBlocking { rpcCall<Int> { throw OutOfMemoryError() } } }
+    }
+
+    @Test
+    fun `cancellation of the caller is rethrown`() {
+        assertFailsWith<TimeoutCancellationException> {
+            runBlocking { withTimeout(10.milliseconds) { rpcCall<Int> { awaitCancellation() } } }
         }
+    }
+
+    @Test
+    fun `cancellation inside the microservice gives Unavailable`() = runBlocking {
+        assertIs<RpcOutcome.Unavailable>(rpcCall<Int> { throw CancellationException("stopping") })
+        Unit
     }
 }

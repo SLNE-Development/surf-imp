@@ -13,6 +13,7 @@ import dev.slne.surf.imp.paper.i18n.sendTranslated
 import dev.slne.surf.imp.paper.journal.Operations
 import dev.slne.surf.imp.paper.journal.PendingOp
 import dev.slne.surf.imp.paper.plugin
+import dev.slne.surf.imp.paper.util.runOnThread
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import org.bukkit.entity.Player
@@ -32,11 +33,17 @@ object GiftService {
                 UUID.randomUUID(), giftId, locked.lockToken, locked.items, gift.itemCount, gift.anonymous, message,
             )
         }
-        when ((saved as? RpcOutcome.Ok)?.value) {
-            SaveGiftResult.Saved -> player.sendTranslated("imp.gift.message-saved", "recipient" to gift.recipientName)
-            SaveGiftResult.Ended -> player.sendTranslated("imp.gift.edit-ended")
-            else -> player.sendTranslated("imp.common.unavailable")
+        val key = when (saved) {
+            is RpcOutcome.Unavailable -> "imp.common.unavailable"
+            is RpcOutcome.Ok -> when (saved.value) {
+                SaveGiftResult.Saved -> "imp.gift.message-saved"
+                SaveGiftResult.Ended -> "imp.gift.edit-ended"
+                SaveGiftResult.LockLost -> "imp.gift.message-lock-lost"
+                // The contents are sent back as they were stored.
+                SaveGiftResult.Empty, SaveGiftResult.TooLarge -> "imp.common.error"
+            }
         }
+        player.sendTranslated(key, "recipient" to gift.recipientName)
     }
 
     /**
@@ -48,8 +55,8 @@ object GiftService {
         val gift = locked.gift
         var attempt: Job? = null
         try {
-            withContext(plugin.entityDispatcher(player)) {
-                if (!player.isConnected) return@withContext
+            player.runOnThread {
+                if (!player.isConnected) return@runOnThread
                 attempt = Operations.submit(
                     player,
                     PendingOp.Withdraw(

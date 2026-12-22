@@ -1,6 +1,5 @@
 package dev.slne.surf.imp.paper.journal
 
-import com.github.shynixn.mccoroutine.folia.entityDispatcher
 import com.github.shynixn.mccoroutine.folia.launch
 import com.github.shynixn.mccoroutine.folia.scope
 import dev.slne.surf.api.core.util.logger
@@ -20,11 +19,11 @@ import dev.slne.surf.imp.paper.gift.GiftNotifier
 import dev.slne.surf.imp.paper.gift.GiftPackage
 import dev.slne.surf.imp.paper.i18n.sendTranslated
 import dev.slne.surf.imp.paper.plugin
+import dev.slne.surf.imp.paper.util.runOnThread
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import net.kyori.adventure.key.Key
 import net.kyori.adventure.sound.Sound
@@ -186,7 +185,8 @@ object Operations {
     private suspend fun deliver(playerId: UUID, announce: Boolean) {
         if (stopping) return
         val player = Bukkit.getPlayer(playerId) ?: return
-        withContext(plugin.entityDispatcher(player)) {
+        // Must not hang if the player just left: the journal would stop for everybody.
+        player.runOnThread {
             if (handOut(player) && announce) player.sendTranslated("imp.return.delivered")
         }
     }
@@ -253,8 +253,8 @@ object Operations {
             Settled(op.settle(result)) { player ->
                 val key = when (result) {
                     SaveGiftResult.Saved -> "imp.gift.saved"
-                    SaveGiftResult.TooLarge -> "imp.gift.too-large"
-                    SaveGiftResult.Ended -> "imp.gift.edit-ended"
+                    SaveGiftResult.TooLarge -> "imp.gift.edit-too-large"
+                    SaveGiftResult.Ended -> "imp.gift.save-ended"
                     SaveGiftResult.Empty, SaveGiftResult.LockLost -> "imp.gift.lock-lost"
                 }
                 player.sendTranslated(key, "recipient" to op.recipientName)

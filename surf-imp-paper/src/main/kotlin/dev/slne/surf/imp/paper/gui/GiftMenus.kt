@@ -24,6 +24,7 @@ import dev.slne.surf.imp.paper.i18n.translate
 import dev.slne.surf.imp.paper.journal.Operations
 import dev.slne.surf.imp.paper.plugin
 import dev.slne.surf.imp.paper.random.RandomRecipients
+import dev.slne.surf.imp.paper.util.runOnThread
 import dev.slne.surf.imp.paper.time.DateInput
 import io.papermc.paper.dialog.Dialog
 import kotlinx.coroutines.Dispatchers
@@ -82,7 +83,8 @@ object GiftMenus {
         base {
             title { append(translate(language, "imp.dialog.main.title")) }
             body {
-                plainMessage { append(translate(language, "imp.dialog.main.body")) }
+                val body = if (overview.schedule.ended) "imp.dialog.main.body-ended" else "imp.dialog.main.body"
+                plainMessage { append(translate(language, body)) }
                 plainMessage { append(collectInfo(language, overview.schedule)) }
                 endInfo(language, overview.schedule)?.let { plainMessage { append(it) } }
             }
@@ -228,6 +230,7 @@ object GiftMenus {
             if (schedule !is RpcOutcome.Ok) return@launch player.sendTranslated("imp.common.unavailable")
             if (schedule.value.ended) return@launch player.sendTranslated("imp.gift.create-ended")
 
+            player.sendTranslated("imp.gift.random-drawing")
             val drawn = when (val result = RandomRecipients.draw(player.uniqueId)) {
                 is RandomRecipients.Result.Drawn -> result
                 RandomRecipients.Result.Nobody -> return@launch player.sendTranslated("imp.gift.random-nobody")
@@ -236,10 +239,10 @@ object GiftMenus {
             var opened = false
             try {
                 if (!player.isOnline) return@launch
-                withContext(plugin.entityDispatcher(player)) {
+                player.runOnThread {
                     player.closeDialog()
                     val (id, name) = drawn.recipient
-                    opened = GiftEditor.openNew(player, id, name, anonymous, message, drawn.reservation)
+                    opened = GiftEditor.openNew(player, id, name, shownName = null, anonymous, message, drawn.reservation)
                 }
             } finally {
                 // Once opened, the editor releases it when it closes.
@@ -278,7 +281,7 @@ object GiftMenus {
                         retry("imp.dialog.recipient.pending", targetName)
                     else -> {
                         player.closeDialog()
-                        GiftEditor.openNew(player, target.uniqueId, targetName, anonymous, message)
+                        GiftEditor.openNew(player, target.uniqueId, targetName, targetName, anonymous, message)
                     }
                 }
             }

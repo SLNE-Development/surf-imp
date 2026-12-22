@@ -26,7 +26,7 @@ A package is bound to its recipient's UUID; nobody else can unwrap it. It holds 
 is handed out only once: a lost package is gone, together with its contents.
 
 From the optional end date on, no new gifts can be created and existing ones no longer edited; an editor
-that is still open then gives added items back and leaves the gift as it was. Recipients can still collect; until they do, senders can take a gift back under *My gifts* and get the items.
+that is still open then gives added items back and leaves the gift as it was, unless the sender emptied it: then it is withdrawn. Recipients can still collect; until they do, senders can take a gift back under *My gifts* and get the items.
 
 Each player can give every other player exactly one gift. When the collect date is reached, online
 recipients get a message ("You received a Secret Santa gift – from X / from an anonymous imp"); everyone
@@ -140,8 +140,11 @@ opens collecting right away, which is handy for testing.
 
 ### 8. End date (optional)
 
-`/imp end 2026-12-30T00:00` (Europe/Berlin): from then on nobody can create gifts, but they can still be collected
-or taken back. `/imp end none` removes the end. Applies to the whole network.
+`/imp end 2026-12-30T00:00` (Europe/Berlin): from then on nobody can create or change gifts, but they can still be
+collected or taken back. `/imp end none` removes the end. Applies to the whole network.
+
+Update every Paper server before setting an end date: an older plugin does not know the answer "ended" and keeps
+the gifts sent there waiting until it is updated.
 
 ### 9. Random recipients (optional)
 
@@ -186,7 +189,7 @@ that long until they can be drawn.
 | `/imp npc <npc>` – makes a surf-npc NPC an imp | `.npc` |
 | `/imp npc <npc> remove` – removes the link | `.npc` |
 | `/imp date <yyyy-MM-ddTHH:mm\|none>` | `.date` |
-| `/imp end <yyyy-MM-ddTHH:mm\|none>` – no new gifts from then on | `.end` |
+| `/imp end <yyyy-MM-ddTHH:mm\|none>` – no new gifts and no changes from then on | `.end` |
 | `/imp reload` – reloads `config.yml` on this server | `.reload` |
 
 Every subcommand also requires the base permission `surf.imp.command.imp`. Players need no permission.
