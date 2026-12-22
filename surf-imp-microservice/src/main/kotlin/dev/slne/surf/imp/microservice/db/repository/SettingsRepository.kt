@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.singleOrNull
 object SettingsRepository {
 
     const val COLLECT_FROM = "collect_from"
+    const val CREATE_UNTIL = "create_until"
 
     suspend fun get(key: String): String? = suspendTransaction {
         SettingsTable.selectAll().where { SettingsTable.key eq key }.singleOrNull()?.get(SettingsTable.value)

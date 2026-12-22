@@ -18,6 +18,9 @@ object ImpPermissions : PermissionRegistry() {
     /** Setting the collect date. */
     val COMMAND_DATE = create("$COMMAND_IMP.date")
 
+    /** Setting the end date. */
+    val COMMAND_END = create("$COMMAND_IMP.end")
+
     /** Reloading the config. */
     val COMMAND_RELOAD = create("$COMMAND_IMP.reload")
 }

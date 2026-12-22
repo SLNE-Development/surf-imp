@@ -35,6 +35,9 @@ object GiftRules {
     /** Gifts can be collected from [collectFrom] on; never while no date is set. */
     fun isOpen(collectFrom: Instant?, now: Instant): Boolean = collectFrom != null && !now.isBefore(collectFrom)
 
+    /** No gifts can be created from [createUntil] on; there is no end while no date is set. */
+    fun hasEnded(createUntil: Instant?, now: Instant): Boolean = createUntil != null && !now.isBefore(createUntil)
+
     /** Until when a lock taken or refreshed at [now] lasts. */
     fun lockUntil(now: Instant): Instant = now.plusMillis(GiftLimits.EDIT_LOCK_DURATION.inWholeMilliseconds)
 

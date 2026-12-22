@@ -61,6 +61,7 @@ class GiftRpcServiceImpl(private val clock: ImpClock, private val schedule: Sche
                 "SelfGift" -> CreateGiftResult.SelfGift
                 "Empty" -> CreateGiftResult.Empty
                 "TooLarge" -> CreateGiftResult.TooLarge
+                "Ended" -> CreateGiftResult.Ended
                 else -> CreateGiftResult.InvalidName
             }
         },
@@ -72,12 +73,14 @@ class GiftRpcServiceImpl(private val clock: ImpClock, private val schedule: Sche
                 CreateGiftResult.Empty -> Record("Empty", null)
                 CreateGiftResult.TooLarge -> Record("TooLarge", null)
                 CreateGiftResult.InvalidName -> Record("InvalidName", null)
+                CreateGiftResult.Ended -> Record("Ended", null)
             }
         },
     ) {
         val refused = GiftRules.checkCreate(sender, senderName, recipient, recipientName, items)
         when {
             refused != null -> refused
+            schedule.hasEnded() -> CreateGiftResult.Ended
             GiftRepository.exists(sender, recipient) -> CreateGiftResult.AlreadyGifted
             else -> CreateGiftResult.Success(
                 GiftRepository.insert(
@@ -127,6 +130,7 @@ class GiftRpcServiceImpl(private val clock: ImpClock, private val schedule: Sche
                 SUCCESS -> SaveGiftResult.Saved
                 "Empty" -> SaveGiftResult.Empty
                 "TooLarge" -> SaveGiftResult.TooLarge
+                "Ended" -> SaveGiftResult.Ended
                 else -> SaveGiftResult.LockLost
             }
         },
@@ -136,11 +140,16 @@ class GiftRpcServiceImpl(private val clock: ImpClock, private val schedule: Sche
                 SaveGiftResult.Empty -> Record("Empty", giftId)
                 SaveGiftResult.TooLarge -> Record("TooLarge", giftId)
                 SaveGiftResult.LockLost -> Record("LockLost", giftId)
+                SaveGiftResult.Ended -> Record("Ended", giftId)
             }
         },
     ) {
         val (gift, lock) = GiftRepository.findWithLock(giftId) ?: return@once SaveGiftResult.LockLost
         if (gift.collected || !lock.isHeldBy(lockToken)) return@once SaveGiftResult.LockLost
+        if (schedule.hasEnded()) {
+            GiftRepository.updateLock(giftId, null, null)
+            return@once SaveGiftResult.Ended
+        }
         when (GiftRules.checkContent(items)) {
             ContentProblem.EMPTY -> SaveGiftResult.Empty
             ContentProblem.TOO_LARGE -> SaveGiftResult.TooLarge

@@ -10,6 +10,7 @@ import dev.slne.surf.imp.paper.gui.GiftEditor
 import dev.slne.surf.imp.paper.i18n.registerTranslations
 import dev.slne.surf.imp.paper.journal.Operations
 import dev.slne.surf.imp.paper.listener.PaperListenerManager
+import dev.slne.surf.imp.paper.random.RandomRecipients
 import org.bukkit.plugin.java.JavaPlugin
 
 /**
@@ -27,6 +28,7 @@ class PaperMain : SuspendingJavaPlugin() {
 
     override suspend fun onEnableAsync() {
         ImpConfig.init()
+        RandomRecipients.logProblems()
         RabbitService.connect(dataPath)
         Operations.start()
 

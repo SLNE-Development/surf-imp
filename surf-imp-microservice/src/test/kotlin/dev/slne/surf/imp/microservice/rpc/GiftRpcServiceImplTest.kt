@@ -40,6 +40,7 @@ class GiftRpcServiceImplTest {
     private val sender = UUID.randomUUID()
     private val recipient = UUID.randomUUID()
     private val items = byteArrayOf(1, 2, 3)
+    private val past = Instant.parse("2000-01-01T00:00:00Z")
 
     @BeforeEach
     fun resetDatabase(): Unit = runBlocking {
@@ -121,6 +122,75 @@ class GiftRpcServiceImplTest {
         }
 
         assertEquals(CollectGiftResult.NotOpen, collect.await())
+    }
+
+    @Test
+    fun `after the end date nothing new is stored, also when repeated`(): Unit = runBlocking {
+        schedule.setCreateUntil(past)
+        val operation = UUID.randomUUID()
+
+        repeat(2) { assertEquals(CreateGiftResult.Ended, create(operation)) }
+
+        assertEquals(emptyList(), service.findSent(sender))
+    }
+
+    @Test
+    fun `a gift stored before the end date is still confirmed afterwards`(): Unit = runBlocking {
+        val operation = UUID.randomUUID()
+        val first = create(operation)
+        schedule.setCreateUntil(past)
+
+        assertEquals(first, create(operation))
+    }
+
+    @Test
+    fun `after the end date gifts can still be collected`(): Unit = runBlocking {
+        val id = createdId()
+        openCollecting()
+        schedule.setCreateUntil(past)
+
+        assertIs<CollectGiftResult.Success>(service.collect(UUID.randomUUID(), id, recipient))
+        assertEquals(BeginEditResult.AlreadyCollected, service.beginEdit(id, sender))
+    }
+
+    @Test
+    fun `after the end date the sender can take an uncollected gift back`(): Unit = runBlocking {
+        val id = createdId()
+        openCollecting()
+        schedule.setCreateUntil(past)
+
+        val lock = assertIs<BeginEditResult.Success>(service.beginEdit(id, sender))
+        assertContentEquals(items, lock.items)
+        assertEquals(WithdrawGiftResult.Withdrawn, service.withdraw(UUID.randomUUID(), id, lock.lockToken))
+        assertEquals(CollectGiftResult.NotFound, service.collect(UUID.randomUUID(), id, recipient))
+    }
+
+    @Test
+    fun `after the end date a change is refused and the lock released`(): Unit = runBlocking {
+        val id = createdId()
+        val lock = assertIs<BeginEditResult.Success>(service.beginEdit(id, sender))
+        schedule.setCreateUntil(past)
+
+        val save = UUID.randomUUID()
+        repeat(2) {
+            assertEquals(SaveGiftResult.Ended, service.saveEdit(save, id, lock.lockToken, byteArrayOf(9), 1, true, "x"))
+        }
+
+        val again = assertIs<BeginEditResult.Success>(service.beginEdit(id, sender))
+        assertContentEquals(items, again.items)
+        assertEquals("", again.gift.message)
+    }
+
+    @Test
+    fun `end date can be set and removed without touching the collect date`(): Unit = runBlocking {
+        openCollecting()
+        assertEquals(true, schedule.setCreateUntil(past).ended)
+
+        val removed = schedule.setCreateUntil(null)
+
+        assertEquals(null, removed.createUntil)
+        assertEquals(false, removed.ended)
+        assertEquals(true, removed.open)
     }
 
     @Test

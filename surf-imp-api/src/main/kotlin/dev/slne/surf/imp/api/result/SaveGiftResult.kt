@@ -20,4 +20,8 @@ sealed interface SaveGiftResult {
     /** The items exceed [dev.slne.surf.imp.api.gift.GiftLimits.MAX_ITEM_BYTES]; the lock is kept. */
     @Serializable
     data object TooLarge : SaveGiftResult
+
+    /** The end date has passed, so gifts can no longer be changed; the lock was released. */
+    @Serializable
+    data object Ended : SaveGiftResult
 }

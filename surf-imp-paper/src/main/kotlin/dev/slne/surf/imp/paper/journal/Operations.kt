@@ -84,8 +84,11 @@ object Operations {
     fun isPending(giftId: ULong): Boolean = journal.pending().any { it.op?.giftId == giftId }
 
     /** Whether a gift of [sender] to [recipient] still waits for the microservice. */
-    fun isSendPending(sender: UUID, recipient: UUID): Boolean =
-        journal.pending().any { it.player == sender && (it.op as? PendingOp.Send)?.recipient == recipient }
+    fun isSendPending(sender: UUID, recipient: UUID): Boolean = recipient in pendingRecipients(sender)
+
+    /** The players whose gift from [sender] still waits for the microservice. */
+    fun pendingRecipients(sender: UUID): Set<UUID> =
+        journal.pending().filter { it.player == sender }.mapNotNullTo(mutableSetOf()) { (it.op as? PendingOp.Send)?.recipient }
 
     /**
      * Writes [op] to the journal, then runs [take], which removes the items concerned from [player], saves the
@@ -230,6 +233,7 @@ object Operations {
                     CreateGiftResult.Empty -> "imp.gift.empty"
                     CreateGiftResult.TooLarge -> "imp.gift.too-large"
                     CreateGiftResult.InvalidName -> "imp.common.error"
+                    CreateGiftResult.Ended -> "imp.gift.ended"
                 }
                 player.sendTranslated(key, "recipient" to op.recipientName)
             }
@@ -242,6 +246,7 @@ object Operations {
                 val key = when (result) {
                     SaveGiftResult.Saved -> "imp.gift.saved"
                     SaveGiftResult.TooLarge -> "imp.gift.too-large"
+                    SaveGiftResult.Ended -> "imp.gift.edit-ended"
                     SaveGiftResult.Empty, SaveGiftResult.LockLost -> "imp.gift.lock-lost"
                 }
                 player.sendTranslated(key, "recipient" to op.recipientName)

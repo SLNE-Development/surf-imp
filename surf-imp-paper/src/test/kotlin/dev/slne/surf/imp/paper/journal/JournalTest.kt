@@ -93,6 +93,7 @@ class JournalTest {
     fun `stored items are only released when the microservice let go of them`() {
         assertContentEquals(removed, save.settle(SaveGiftResult.Saved).single())
         assertContentEquals(added, save.settle(SaveGiftResult.LockLost).single())
+        assertContentEquals(added, save.settle(SaveGiftResult.Ended).single())
 
         assertEquals(2, withdraw.settle(WithdrawGiftResult.Withdrawn).size)
         assertContentEquals(added, withdraw.settle(WithdrawGiftResult.LockLost).single())

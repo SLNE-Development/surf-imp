@@ -15,6 +15,7 @@ import dev.slne.surf.imp.paper.config.ImpConfig
 import dev.slne.surf.imp.paper.gift.GiftNotifier
 import dev.slne.surf.imp.paper.i18n.sendTranslated
 import dev.slne.surf.imp.paper.npc.ImpNpcs
+import dev.slne.surf.imp.paper.random.RandomRecipients
 import dev.slne.surf.imp.paper.time.DateInput
 import dev.slne.surf.imp.paper.util.ImpPermissions
 import kotlinx.coroutines.Dispatchers
@@ -23,7 +24,7 @@ import net.kyori.adventure.audience.Audience
 import java.io.UncheckedIOException
 import java.time.Instant
 
-/** `/imp`: staff commands to link surf-npc NPCs to the imp, set the network-wide collect date and reload the config. */
+/** `/imp`: staff commands to link surf-npc NPCs to the imp, set the network-wide collect and end date and reload the config. */
 fun impCommand() = commandTree("imp") {
     withPermission(ImpPermissions.COMMAND_IMP)
 
@@ -61,6 +62,14 @@ fun impCommand() = commandTree("imp") {
         }
     }
 
+    // end <yyyy-MM-ddTHH:mm|none>: from then on no new gifts
+    literalArgument("end") {
+        withPermission(ImpPermissions.COMMAND_END)
+        greedyStringArgument("date") {
+            anyExecutorSuspend { sender, args -> sender.setEnd(args["date"] as String) }
+        }
+    }
+
     // reload: reads config.yml again
     literalArgument("reload") {
         withPermission(ImpPermissions.COMMAND_RELOAD)
@@ -75,16 +84,33 @@ private suspend fun Audience.reloadConfig() {
         // The config manager logs the cause and keeps the previous config.
         return sendTranslated("imp.command.reload.failed")
     }
+    RandomRecipients.logProblems()
     sendTranslated("imp.command.reload.success")
 }
 
-private suspend fun Audience.setDate(input: String) {
-    val collectFrom: Instant? = if (input.trim().equals("none", ignoreCase = true)) {
-        null
-    } else {
-        DateInput.parse(input)
-            ?: return sendTranslated("imp.command.date.invalid", "input" to input, "example" to DateInput.EXAMPLE)
+/** The date of [input], null for "none". Reports an invalid date and calls [invalid]. */
+private inline fun Audience.parseDate(input: String, invalid: () -> Nothing): Instant? {
+    if (input.trim().equals("none", ignoreCase = true)) return null
+    return DateInput.parse(input) ?: run {
+        sendTranslated("imp.command.date.invalid", "input" to input, "example" to DateInput.EXAMPLE)
+        invalid()
     }
+}
+
+private suspend fun Audience.setEnd(input: String) {
+    val createUntil = parseDate(input) { return }
+    if (rpcCall { scheduleRpc.setCreateUntil(createUntil) } !is RpcOutcome.Ok) {
+        return sendTranslated("imp.common.unavailable")
+    }
+    if (createUntil == null) {
+        sendTranslated("imp.command.end.cleared")
+    } else {
+        sendTranslated("imp.command.end.set", "date" to DateInput.format(createUntil))
+    }
+}
+
+private suspend fun Audience.setDate(input: String) {
+    val collectFrom = parseDate(input) { return }
 
     val before = rpcCall { scheduleRpc.getSchedule() } as? RpcOutcome.Ok
         ?: return sendTranslated("imp.common.unavailable")
@@ -119,11 +145,18 @@ private suspend fun Audience.showInfo() {
 }
 
 private fun Audience.showSchedule(schedule: CollectSchedule) {
-    val from = schedule.collectFrom ?: return sendTranslated("imp.command.info.date-none")
-    sendTranslated(
-        if (schedule.open) "imp.command.info.date-open" else "imp.command.info.date-pending",
-        "date" to DateInput.format(from),
-    )
+    val from = schedule.collectFrom
+    when {
+        from == null -> sendTranslated("imp.command.info.date-none")
+        schedule.open -> sendTranslated("imp.command.info.date-open", "date" to DateInput.format(from))
+        else -> sendTranslated("imp.command.info.date-pending", "date" to DateInput.format(from))
+    }
+    val until = schedule.createUntil
+    when {
+        until == null -> sendTranslated("imp.command.info.end-none")
+        schedule.ended -> sendTranslated("imp.command.info.end-passed", "date" to DateInput.format(until))
+        else -> sendTranslated("imp.command.info.end-pending", "date" to DateInput.format(until))
+    }
 }
 
 private fun Audience.linkNpc(name: String) {

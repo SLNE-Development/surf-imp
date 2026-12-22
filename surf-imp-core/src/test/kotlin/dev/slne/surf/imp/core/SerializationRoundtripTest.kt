@@ -82,6 +82,12 @@ class SerializationRoundtripTest {
     }
 
     @Test
+    fun `schedule with end date`() {
+        val ended = schedule.copy(createUntil = Instant.parse("2026-12-29T23:00:00Z"), ended = true)
+        assertEquals(ended, roundtrip(ended))
+    }
+
+    @Test
     fun `stats`() {
         assertEquals(GiftStats(3, 2, schedule), roundtrip(GiftStats(3, 2, schedule)))
     }
@@ -90,6 +96,7 @@ class SerializationRoundtripTest {
     fun `create results`() {
         assertEquals(CreateGiftResult.Success(7u), roundtrip<CreateGiftResult>(CreateGiftResult.Success(7u)))
         assertEquals(CreateGiftResult.AlreadyGifted, roundtrip<CreateGiftResult>(CreateGiftResult.AlreadyGifted))
+        assertEquals(CreateGiftResult.Ended, roundtrip<CreateGiftResult>(CreateGiftResult.Ended))
     }
 
     @Test
@@ -101,6 +108,7 @@ class SerializationRoundtripTest {
         assertEquals(BeginEditResult.Busy, roundtrip<BeginEditResult>(BeginEditResult.Busy))
         assertEquals(SaveGiftResult.Saved, roundtrip<SaveGiftResult>(SaveGiftResult.Saved))
         assertEquals(SaveGiftResult.LockLost, roundtrip<SaveGiftResult>(SaveGiftResult.LockLost))
+        assertEquals(SaveGiftResult.Ended, roundtrip<SaveGiftResult>(SaveGiftResult.Ended))
         assertEquals(WithdrawGiftResult.Withdrawn, roundtrip<WithdrawGiftResult>(WithdrawGiftResult.Withdrawn))
     }
 

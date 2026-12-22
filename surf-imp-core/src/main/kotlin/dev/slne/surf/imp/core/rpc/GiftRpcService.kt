@@ -42,7 +42,8 @@ interface GiftRpcService {
      * Stores a new open gift.
      *
      * @param items serialized with `ItemStack.serializeItemsAsBytes`
-     * @return [CreateGiftResult.AlreadyGifted] if [sender] already gave [recipient] a gift
+     * @return [CreateGiftResult.AlreadyGifted] if [sender] already gave [recipient] a gift,
+     * [CreateGiftResult.Ended] from the end date on
      */
     suspend fun create(
         operationId: UUID,
@@ -67,7 +68,10 @@ interface GiftRpcService {
     /** Extends the lock [lockToken] of [giftId]; false if it is no longer the gift's lock. */
     suspend fun refreshEdit(giftId: ULong, lockToken: UUID): Boolean
 
-    /** Saves the contents of a locked gift and releases the lock. */
+    /**
+     * Saves the contents of a locked gift and releases the lock. From the end date on the lock is released
+     * without saving ([SaveGiftResult.Ended]).
+     */
     suspend fun saveEdit(
         operationId: UUID,
         giftId: ULong,
