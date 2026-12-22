@@ -59,10 +59,14 @@ fun anonymousIcon(language: String, anonymous: Boolean): ItemStack =
         }
     }
 
-/** The recipient's head with how the editor works. */
-fun recipientIcon(language: String, recipient: UUID, recipientName: String, edit: Boolean): ItemStack = buildItem(Material.PLAYER_HEAD) {
-    editMeta(SkullMeta::class.java) { it.owningPlayer = Bukkit.getOfflinePlayer(recipient) }
-    displayName { append(translate(language, "$KEY.recipient.name", "recipient" to recipientName)) }
+/** The recipient's head with how the editor works; a plain head if [shownName] is null. */
+fun recipientIcon(language: String, recipient: UUID, shownName: String?, edit: Boolean): ItemStack = buildItem(Material.PLAYER_HEAD) {
+    if (shownName == null) {
+        displayName { append(translate(language, "$KEY.recipient.name-random")) }
+    } else {
+        editMeta(SkullMeta::class.java) { it.owningPlayer = Bukkit.getOfflinePlayer(recipient) }
+        displayName { append(translate(language, "$KEY.recipient.name", "recipient" to shownName)) }
+    }
     buildLore {
         emptyLine()
         line { append(translate(language, "$KEY.recipient.description-1")) }

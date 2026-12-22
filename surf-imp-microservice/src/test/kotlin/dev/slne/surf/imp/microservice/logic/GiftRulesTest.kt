@@ -62,6 +62,13 @@ class GiftRulesTest {
     }
 
     @Test
+    fun `ended from the end date on, never without one`() {
+        assertFalse(GiftRules.hasEnded(null, date))
+        assertFalse(GiftRules.hasEnded(date, date.minusMillis(1)))
+        assertTrue(GiftRules.hasEnded(date, date))
+    }
+
+    @Test
     fun `lock lasts the edit lock duration`() {
         assertEquals(date.plusMillis(GiftLimits.EDIT_LOCK_DURATION.inWholeMilliseconds), GiftRules.lockUntil(date))
     }

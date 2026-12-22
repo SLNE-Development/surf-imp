@@ -27,4 +27,8 @@ sealed interface CreateGiftResult {
     /** A name is empty or longer than a Minecraft name. */
     @Serializable
     data object InvalidName : CreateGiftResult
+
+    /** The end date has passed; no new gifts are accepted. */
+    @Serializable
+    data object Ended : CreateGiftResult
 }

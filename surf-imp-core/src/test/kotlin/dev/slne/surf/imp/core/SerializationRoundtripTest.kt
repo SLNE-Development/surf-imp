@@ -77,8 +77,21 @@ class SerializationRoundtripTest {
     }
 
     @Test
+    fun `received counts`() {
+        val counts = mapOf(sender to 1, recipient to 10)
+        assertEquals(counts, roundtrip(counts))
+        assertEquals(emptyMap(), roundtrip(emptyMap<UUID, Int>()))
+    }
+
+    @Test
     fun `schedule without date`() {
         assertEquals(CollectSchedule(null, false), roundtrip(CollectSchedule(null, false)))
+    }
+
+    @Test
+    fun `schedule with end date`() {
+        val ended = schedule.copy(createUntil = Instant.parse("2026-12-29T23:00:00Z"), ended = true)
+        assertEquals(ended, roundtrip(ended))
     }
 
     @Test
@@ -90,6 +103,7 @@ class SerializationRoundtripTest {
     fun `create results`() {
         assertEquals(CreateGiftResult.Success(7u), roundtrip<CreateGiftResult>(CreateGiftResult.Success(7u)))
         assertEquals(CreateGiftResult.AlreadyGifted, roundtrip<CreateGiftResult>(CreateGiftResult.AlreadyGifted))
+        assertEquals(CreateGiftResult.Ended, roundtrip<CreateGiftResult>(CreateGiftResult.Ended))
     }
 
     @Test
@@ -101,6 +115,7 @@ class SerializationRoundtripTest {
         assertEquals(BeginEditResult.Busy, roundtrip<BeginEditResult>(BeginEditResult.Busy))
         assertEquals(SaveGiftResult.Saved, roundtrip<SaveGiftResult>(SaveGiftResult.Saved))
         assertEquals(SaveGiftResult.LockLost, roundtrip<SaveGiftResult>(SaveGiftResult.LockLost))
+        assertEquals(SaveGiftResult.Ended, roundtrip<SaveGiftResult>(SaveGiftResult.Ended))
         assertEquals(WithdrawGiftResult.Withdrawn, roundtrip<WithdrawGiftResult>(WithdrawGiftResult.Withdrawn))
     }
 

@@ -11,6 +11,8 @@ Clicking the imp NPC opens a menu:
 - **New gift** – enter the recipient's name (they must have played on this server before), whether the gift is
   anonymous and, if you like, a message. An editor opens: put up to 35 stacks into the framed field, toggle *Anonymous* if you
   like and click *Send* twice. *Cancel* or closing the editor gives the items back.
+- **Random player** – only if enabled: like a new gift, but the imp draws an active player. You learn who it is
+  after sending.
 - **My gifts** – every gift you sent. For an open gift you can edit the message or the contents (closing the
   editor saves it, an emptied gift is withdrawn) or withdraw it (items come back). Stored stacks cannot be
   moved out of the editor: a click marks them for removal and they come back once the gift is saved. Once collected, a gift can no longer be changed.
@@ -22,6 +24,9 @@ anonymous sender stays hidden on the package and in the book.
 
 A package is bound to its recipient's UUID; nobody else can unwrap it. It holds no items itself and
 is handed out only once: a lost package is gone, together with its contents.
+
+From the optional end date on, no new gifts can be created and existing ones no longer edited; an editor
+that is still open then gives added items back and leaves the gift as it was, unless the sender emptied it: then it is withdrawn. Recipients can still collect; until they do, senders can take a gift back under *My gifts* and get the items.
 
 Each player can give every other player exactly one gift. When the collect date is reached, online
 recipients get a message ("You received a Secret Santa gift – from X / from an anonymous imp"); everyone
@@ -133,9 +138,47 @@ handed out earlier keep working after the ID changes.
 Set it with `/imp date 2026-12-24T18:00` (Europe/Berlin); it applies to the whole network. A date in the past
 opens collecting right away, which is handy for testing.
 
-### 8. Check
+### 8. End date (optional)
 
-1. `/imp info` shows the collect date and the linked NPC.
+`/imp end 2026-12-30T00:00` (Europe/Berlin): from then on nobody can create or change gifts, but they can still be
+collected or taken back. `/imp end none` removes the end. Applies to the whole network.
+
+Update every Paper server before setting an end date: an older plugin does not know the answer "ended" and keeps
+the gifts sent there waiting until it is updated.
+
+### 9. Random recipients (optional)
+
+Playtime comes from surf-core. With `exclude-banned`, surf-punish-paper must run on the server with the imp;
+without it the menu entry is hidden and the console logs a warning. In `config.yml`, then `/imp reload`:
+
+```yaml
+random-recipient:
+  enabled: true
+  # server-display-name in surf-core's config.yml, case-sensitive
+  servers:
+    - Survival
+  min-playtime-hours: 3
+  within-days: 7
+  exclude-banned: true
+```
+
+The playtime is the total of all listed servers in the last `within-days` days. The sender and everyone they
+already gave a gift are never drawn. The list of active players is refreshed every five minutes.
+
+Players with the fewest gifts are drawn first, by chance among equals: nobody is drawn for a second gift while
+another eligible player has none. Every gift counts, also those sent by name; withdrawn gifts do not. A drawn
+player counts as given while the sender packs the gift, but only on that server, so two servers drawing at the
+same moment can pick the same player. While a gift is being sent, a draw at that moment on the same server can
+count it more than once, so its recipient may be passed over for that draw.
+
+With `exclude-banned`, every drawn player is checked for a ban right then; if there is one, the next player is
+drawn. A player found banned is skipped for five minutes without asking again, so after an unban it can take
+that long until they can be drawn. Only the moment of the draw counts: if the player is banned while the sender
+still packs the gift, it is sent anyway.
+
+### 10. Check
+
+1. `/imp info` shows the collect date, the end date and the linked NPC.
 2. With two accounts: send a gift with a message from the first one.
 3. With the second one: collect the package at the NPC, then right-click it. The items and the book arrive and
    nothing is placed in the world.
@@ -144,10 +187,11 @@ opens collecting right away, which is handy for testing.
 
 | Command | Permission (`surf.imp.command.imp.*`) |
 |---|---|
-| `/imp` or `/imp info` – collect date, gift counts, linked NPCs on this server | `.info` |
+| `/imp` or `/imp info` – collect date, end date, gift counts, linked NPCs on this server | `.info` |
 | `/imp npc <npc>` – makes a surf-npc NPC an imp | `.npc` |
 | `/imp npc <npc> remove` – removes the link | `.npc` |
 | `/imp date <yyyy-MM-ddTHH:mm\|none>` | `.date` |
+| `/imp end <yyyy-MM-ddTHH:mm\|none>` – no new gifts and no changes from then on | `.end` |
 | `/imp reload` – reloads `config.yml` on this server | `.reload` |
 
 Every subcommand also requires the base permission `surf.imp.command.imp`. Players need no permission.

@@ -1,13 +1,9 @@
 package dev.slne.surf.imp.paper.gui
 
-import com.github.shynixn.mccoroutine.folia.entityDispatcher
 import com.github.shynixn.mccoroutine.folia.launch
-import dev.slne.surf.imp.api.gift.Gift
 import dev.slne.surf.imp.api.gift.GiftLimits
 import dev.slne.surf.imp.api.result.BeginEditResult
-import dev.slne.surf.imp.core.client.rpc.RpcOutcome
-import dev.slne.surf.imp.core.client.rpc.giftRpc
-import dev.slne.surf.imp.core.client.rpc.rpcCall
+import dev.slne.surf.imp.paper.gift.EditLocks
 import dev.slne.surf.imp.paper.gift.GiftItems
 import dev.slne.surf.imp.paper.i18n.language
 import dev.slne.surf.imp.paper.i18n.sendTranslated
@@ -15,9 +11,10 @@ import dev.slne.surf.imp.paper.i18n.translate
 import dev.slne.surf.imp.paper.journal.Operations
 import dev.slne.surf.imp.paper.journal.PendingOp
 import dev.slne.surf.imp.paper.plugin
+import dev.slne.surf.imp.paper.random.Reservations
+import dev.slne.surf.imp.paper.util.runOnThread
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
-import kotlinx.coroutines.withContext
 import org.bukkit.Bukkit
 import org.bukkit.entity.Player
 import org.bukkit.inventory.Inventory
@@ -49,15 +46,25 @@ object GiftEditor {
         val recipient: UUID
         val recipientName: String
 
+        /** The recipient's name as the sender may see it; null while it is still secret. */
+        val shownName: String?
+
+        /** @property reservation held while the editor is open if the recipient was drawn at random, otherwise null */
         class New(
             override val recipient: UUID,
             override val recipientName: String,
+            override val shownName: String?,
             val message: String,
+            val reservation: Reservations.Reservation?,
         ) : Mode
 
-        class Edit(val gift: Gift, val lockToken: UUID) : Mode {
+        /** @property locked the gift as it is stored, with its lock */
+        class Edit(val locked: BeginEditResult.Success) : Mode {
+            val gift get() = locked.gift
+            val lockToken get() = locked.lockToken
             override val recipient get() = gift.recipient
             override val recipientName get() = gift.recipientName
+            override val shownName get() = gift.recipientName
         }
     }
 
@@ -90,7 +97,8 @@ object GiftEditor {
             this,
             EditorLayout.SIZE,
             SurfMenuTitle.of(
-                translate(language, "imp.gui.editor.title", "recipient" to mode.recipientName),
+                mode.shownName?.let { translate(language, "imp.gui.editor.title", "recipient" to it) }
+                    ?: translate(language, "imp.gui.editor.title-random"),
                 EditorLayout.lockedSlots,
             ),
         )
@@ -137,7 +145,10 @@ object GiftEditor {
         fun renderButtons() {
             // Unused slots stay empty, so they show as the blocked fields of the frame.
             view.setItem(BACK_SLOT, if (mode is Mode.New) cancelIcon(language) else backIcon(language))
-            view.setItem(RECIPIENT_SLOT, recipientIcon(language, mode.recipient, mode.recipientName, mode is Mode.Edit))
+            view.setItem(
+                RECIPIENT_SLOT,
+                recipientIcon(language, mode.recipient, mode.shownName, mode is Mode.Edit),
+            )
             view.setItem(ANONYMOUS_SLOT, anonymousIcon(language, anonymous))
             view.setItem(SEND_SLOT, if (mode is Mode.New) sendIcon(language, confirmSend) else saveIcon(language))
             if (mode is Mode.Edit) view.setItem(WITHDRAW_SLOT, withdrawIcon(language, confirmWithdraw))
@@ -150,11 +161,25 @@ object GiftEditor {
     @Volatile
     private var stopping = false
 
-    /** Opens an empty editor for a new gift; must run on the player's thread. */
-    fun openNew(player: Player, recipient: UUID, recipientName: String, anonymous: Boolean, message: String) {
-        val holder = Holder(Mode.New(recipient, recipientName, message), anonymous, player.language())
+    /**
+     * Opens an empty editor for a new gift; must run on the player's thread. Once it opened, the editor
+     * releases [reservation] when it closes.
+     *
+     * @param shownName the recipient's name for the sender, or null if they learn it only after sending
+     * @return false if the editor did not open
+     */
+    fun openNew(
+        player: Player,
+        recipient: UUID,
+        recipientName: String,
+        shownName: String?,
+        anonymous: Boolean,
+        message: String,
+        reservation: Reservations.Reservation? = null,
+    ): Boolean {
+        val holder = Holder(Mode.New(recipient, recipientName, shownName, message, reservation), anonymous, player.language())
         holder.renderButtons()
-        show(player, holder)
+        return show(player, holder)
     }
 
     /** False if the editor did not open, e.g. because another plugin cancelled it or the player left. */
@@ -170,26 +195,16 @@ object GiftEditor {
 
     /**
      * Locks gift [giftId] in the microservice and opens it in the editor; can be called from any thread. Only
-     * the sender may edit, and only while the gift is open.
+     * the sender may edit, only while the gift is open and before the end date.
      */
     fun openEdit(player: Player, giftId: ULong) {
-        if (Operations.isPending(giftId)) return player.sendTranslated("imp.gift.pending")
         plugin.launch {
-            val outcome = rpcCall { giftRpc.beginEdit(giftId, player.uniqueId) }
-            if (outcome !is RpcOutcome.Ok) return@launch player.sendTranslated("imp.common.unavailable")
-            val result = when (val value = outcome.value) {
-                is BeginEditResult.Success -> value
-                BeginEditResult.Busy -> return@launch player.sendTranslated("imp.gift.busy")
-                BeginEditResult.AlreadyCollected -> return@launch player.sendTranslated("imp.gift.gone")
-                BeginEditResult.NotFound -> return@launch player.sendTranslated("imp.gift.gone")
-            }
-
-            val gift = result.gift
+            val result = EditLocks.acquireForChange(player, giftId) ?: return@launch
             var opened = false
             try {
                 if (player.isOnline) {
-                    withContext(plugin.entityDispatcher(player)) {
-                        val holder = Holder(Mode.Edit(gift, result.lockToken), gift.anonymous, player.language())
+                    player.runOnThread {
+                        val holder = Holder(Mode.Edit(result), result.gift.anonymous, player.language())
                         holder.showStored(GiftItems.decode(result.items))
                         holder.renderButtons()
                         opened = show(player, holder)
@@ -198,15 +213,7 @@ object GiftEditor {
                     }
                 }
             } finally {
-                // Not opened: release the lock by saving the unchanged contents.
-                if (!opened) {
-                    rpcCall {
-                        giftRpc.saveEdit(
-                            UUID.randomUUID(), giftId, result.lockToken, result.items, gift.itemCount, gift.anonymous,
-                            gift.message,
-                        )
-                    }
-                }
+                if (!opened) EditLocks.release(result)
             }
         }
     }
@@ -216,12 +223,24 @@ object GiftEditor {
         if (holder.handled) return
         holder.handled = true
         sessions.remove(player.uniqueId, holder)
+        try {
+            finish(player, holder)
+        } finally {
+            // Only now: a gift that is being sent is in the journal and counts from there.
+            (holder.mode as? Mode.New)?.reservation?.release()
+        }
+    }
 
+    private fun finish(player: Player, holder: Holder) {
         val mode = holder.mode
         val op = operation(player, holder, holder.closeAction)
         if (op == null) {
             Operations.give(player, holder.added())
-            if (holder.closeAction == CloseAction.BACK) GiftMenus.openMain(player)
+            if (mode is Mode.Edit) {
+                releaseUnchanged(player, mode, holder.closeAction)
+            } else if (holder.closeAction == CloseAction.BACK) {
+                GiftMenus.openMain(player)
+            }
             return
         }
         val attempt = Operations.submit(player, op) ?: return Operations.give(player, holder.added())
@@ -234,7 +253,16 @@ object GiftEditor {
         }
     }
 
-    /** What closing the editor with [action] asks of the microservice; null if it only returns the items. */
+    /** Leaves the gift as it is stored and frees its lock; if that fails, the lock runs out by itself. */
+    private fun releaseUnchanged(player: Player, mode: Mode.Edit, action: CloseAction) {
+        if (!plugin.isEnabled) return
+        plugin.launch {
+            EditLocks.release(mode.locked)
+            if (action == CloseAction.BACK && player.isConnected) GiftMenus.openSent(player)
+        }
+    }
+
+    /** What closing the editor with [action] asks of the microservice; null if it only returns the added items. */
     private fun operation(player: Player, holder: Holder, action: CloseAction): PendingOp? {
         val contents = holder.contents()
         val bytes = GiftItems.encode(contents)
@@ -252,25 +280,21 @@ object GiftEditor {
                 )
             }
 
-            is Mode.Edit -> {
-                // An emptied gift is withdrawn, and so is one that became too large.
-                if (action == CloseAction.WITHDRAW || contents.isEmpty() || tooLarge) {
-                    if (tooLarge) player.sendTranslated("imp.gift.too-large")
-                    val key = if (action != CloseAction.WITHDRAW && contents.isEmpty()) {
-                        "imp.gift.withdrawn-empty"
-                    } else {
-                        "imp.gift.withdrawn"
-                    }
-                    PendingOp.Withdraw(
-                        mode.gift.id, mode.lockToken, mode.recipientName, GiftItems.encode(holder.allStored()),
-                        GiftItems.encode(holder.added()), key,
-                    )
-                } else {
-                    PendingOp.Save(
-                        mode.gift.id, mode.lockToken, mode.recipientName, bytes, contents.size, holder.anonymous,
-                        mode.gift.message, GiftItems.encode(holder.added()), GiftItems.encode(holder.removed()),
-                    )
+            is Mode.Edit -> when {
+                // An emptied gift is withdrawn.
+                action == CloseAction.WITHDRAW || contents.isEmpty() -> PendingOp.Withdraw(
+                    mode.gift.id, mode.lockToken, mode.recipientName, GiftItems.encode(holder.allStored()),
+                    GiftItems.encode(holder.added()),
+                    if (action == CloseAction.WITHDRAW) "imp.gift.withdrawn" else "imp.gift.withdrawn-empty",
+                )
+                tooLarge -> {
+                    player.sendTranslated("imp.gift.edit-too-large")
+                    null
                 }
+                else -> PendingOp.Save(
+                    mode.gift.id, mode.lockToken, mode.recipientName, bytes, contents.size, holder.anonymous,
+                    mode.gift.message, GiftItems.encode(holder.added()), GiftItems.encode(holder.removed()),
+                )
             }
         }
     }

@@ -3,7 +3,6 @@ package dev.slne.surf.imp.paper.gift
 import com.github.shynixn.mccoroutine.folia.entityDispatcher
 import dev.slne.surf.api.core.util.logger
 import dev.slne.surf.imp.api.gift.ReceivedGift
-import dev.slne.surf.imp.api.result.BeginEditResult
 import dev.slne.surf.imp.api.result.SaveGiftResult
 import dev.slne.surf.imp.core.client.rpc.RpcOutcome
 import dev.slne.surf.imp.core.client.rpc.giftRpc
@@ -14,37 +13,61 @@ import dev.slne.surf.imp.paper.i18n.sendTranslated
 import dev.slne.surf.imp.paper.journal.Operations
 import dev.slne.surf.imp.paper.journal.PendingOp
 import dev.slne.surf.imp.paper.plugin
+import dev.slne.surf.imp.paper.util.runOnThread
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import org.bukkit.entity.Player
 import java.util.UUID
 
-/** Changing a gift's message and collecting gifts. */
+/** Changing a gift's message, taking gifts back and collecting them. */
 object GiftService {
 
     private val log = logger()
 
     /** Replaces the message of the open gift [giftId] of [player], locking it only for this change. */
     suspend fun saveMessage(player: Player, giftId: ULong, message: String) {
-        if (Operations.isPending(giftId)) return player.sendTranslated("imp.gift.pending")
-        val begin = rpcCall { giftRpc.beginEdit(giftId, player.uniqueId) }
-        if (begin !is RpcOutcome.Ok) return player.sendTranslated("imp.common.unavailable")
-        val locked = when (val result = begin.value) {
-            is BeginEditResult.Success -> result
-            BeginEditResult.Busy -> return player.sendTranslated("imp.gift.busy")
-            BeginEditResult.AlreadyCollected, BeginEditResult.NotFound -> return player.sendTranslated("imp.gift.gone")
-        }
+        val locked = EditLocks.acquireForChange(player, giftId) ?: return
         val gift = locked.gift
         val saved = rpcCall {
             giftRpc.saveEdit(
                 UUID.randomUUID(), giftId, locked.lockToken, locked.items, gift.itemCount, gift.anonymous, message,
             )
         }
-        if (saved is RpcOutcome.Ok && saved.value == SaveGiftResult.Saved) {
-            player.sendTranslated("imp.gift.message-saved", "recipient" to gift.recipientName)
-        } else {
-            player.sendTranslated("imp.common.unavailable")
+        val key = when (saved) {
+            is RpcOutcome.Unavailable -> "imp.common.unavailable"
+            is RpcOutcome.Ok -> when (saved.value) {
+                SaveGiftResult.Saved -> "imp.gift.message-saved"
+                SaveGiftResult.Ended -> "imp.gift.edit-ended"
+                SaveGiftResult.LockLost -> "imp.gift.message-lock-lost"
+                // The contents are sent back as they were stored.
+                SaveGiftResult.Empty, SaveGiftResult.TooLarge -> "imp.common.error"
+            }
         }
+        player.sendTranslated(key, "recipient" to gift.recipientName)
+    }
+
+    /**
+     * Takes the open gift [giftId] of [player] back without opening the editor: it is deleted and its items
+     * return to the player. Returns after the first attempt, like [collect].
+     */
+    suspend fun takeBack(player: Player, giftId: ULong) {
+        val locked = EditLocks.acquire(player, giftId) ?: return
+        val gift = locked.gift
+        var attempt: Job? = null
+        try {
+            player.runOnThread {
+                if (!player.isConnected) return@runOnThread
+                attempt = Operations.submit(
+                    player,
+                    PendingOp.Withdraw(
+                        giftId, locked.lockToken, gift.recipientName, locked.items, ByteArray(0), "imp.gift.withdrawn",
+                    ),
+                )
+            }
+        } finally {
+            if (attempt == null) EditLocks.release(locked)
+        }
+        attempt?.join()
     }
 
     /**

@@ -1,4 +1,5 @@
 import dev.slne.surf.api.gradle.util.registerRequired
+import dev.slne.surf.api.gradle.util.registerSoft
 import dev.slne.surf.microservice.gradle.plugin.rabbit.RabbitModule
 
 plugins {
@@ -27,6 +28,8 @@ surfPaperPluginApi {
         registerRequired("surf-npc-paper")
         // The gift package is a Nexo item
         registerRequired("Nexo")
+        // Bans, for random recipients
+        registerSoft("surf-punish-paper")
     }
 
     authors.addAll(listOf("Timonso"))
@@ -37,6 +40,7 @@ dependencies {
     compileOnly("dev.slne.surf.npc:surf-npc-api:1.6.11")
     compileOnly(libs.surf.core.api.paper)
     compileOnly("com.nexomc:nexo:1.30.2")
+    compileOnly("dev.slne.surf.punish:surf-punish-api-common:1.4.0")
 
     testImplementation(libs.surf.core.i18n)
 }

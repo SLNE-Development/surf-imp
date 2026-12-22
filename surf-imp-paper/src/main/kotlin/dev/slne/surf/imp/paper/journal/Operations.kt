@@ -1,6 +1,5 @@
 package dev.slne.surf.imp.paper.journal
 
-import com.github.shynixn.mccoroutine.folia.entityDispatcher
 import com.github.shynixn.mccoroutine.folia.launch
 import com.github.shynixn.mccoroutine.folia.scope
 import dev.slne.surf.api.core.util.logger
@@ -20,11 +19,11 @@ import dev.slne.surf.imp.paper.gift.GiftNotifier
 import dev.slne.surf.imp.paper.gift.GiftPackage
 import dev.slne.surf.imp.paper.i18n.sendTranslated
 import dev.slne.surf.imp.paper.plugin
+import dev.slne.surf.imp.paper.util.runOnThread
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import net.kyori.adventure.key.Key
 import net.kyori.adventure.sound.Sound
@@ -84,8 +83,19 @@ object Operations {
     fun isPending(giftId: ULong): Boolean = journal.pending().any { it.op?.giftId == giftId }
 
     /** Whether a gift of [sender] to [recipient] still waits for the microservice. */
-    fun isSendPending(sender: UUID, recipient: UUID): Boolean =
-        journal.pending().any { it.player == sender && (it.op as? PendingOp.Send)?.recipient == recipient }
+    fun isSendPending(sender: UUID, recipient: UUID): Boolean = recipient in pendingRecipients(sender)
+
+    /** The players whose gift from [sender] still waits for the microservice. */
+    fun pendingRecipients(sender: UUID): Set<UUID> =
+        journal.pending().filter { it.player == sender }.mapNotNullTo(mutableSetOf(), ::sendRecipient)
+
+    /**
+     * The recipient of every gift that still waits for the microservice, whoever sent it; repeated if there are
+     * several for the same player.
+     */
+    fun pendingSendRecipients(): List<UUID> = journal.pending().mapNotNull(::sendRecipient)
+
+    private fun sendRecipient(entry: JournalEntry): UUID? = (entry.op as? PendingOp.Send)?.recipient
 
     /**
      * Writes [op] to the journal, then runs [take], which removes the items concerned from [player], saves the
@@ -175,7 +185,8 @@ object Operations {
     private suspend fun deliver(playerId: UUID, announce: Boolean) {
         if (stopping) return
         val player = Bukkit.getPlayer(playerId) ?: return
-        withContext(plugin.entityDispatcher(player)) {
+        // Must not hang if the player just left: the journal would stop for everybody.
+        player.runOnThread {
             if (handOut(player) && announce) player.sendTranslated("imp.return.delivered")
         }
     }
@@ -230,6 +241,7 @@ object Operations {
                     CreateGiftResult.Empty -> "imp.gift.empty"
                     CreateGiftResult.TooLarge -> "imp.gift.too-large"
                     CreateGiftResult.InvalidName -> "imp.common.error"
+                    CreateGiftResult.Ended -> "imp.gift.ended"
                 }
                 player.sendTranslated(key, "recipient" to op.recipientName)
             }
@@ -241,7 +253,8 @@ object Operations {
             Settled(op.settle(result)) { player ->
                 val key = when (result) {
                     SaveGiftResult.Saved -> "imp.gift.saved"
-                    SaveGiftResult.TooLarge -> "imp.gift.too-large"
+                    SaveGiftResult.TooLarge -> "imp.gift.edit-too-large"
+                    SaveGiftResult.Ended -> "imp.gift.save-ended"
                     SaveGiftResult.Empty, SaveGiftResult.LockLost -> "imp.gift.lock-lost"
                 }
                 player.sendTranslated(key, "recipient" to op.recipientName)

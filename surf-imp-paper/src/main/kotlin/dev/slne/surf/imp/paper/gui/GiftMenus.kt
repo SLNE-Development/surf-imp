@@ -16,12 +16,15 @@ import dev.slne.surf.imp.api.gift.ReceivedGift
 import dev.slne.surf.imp.core.client.rpc.RpcOutcome
 import dev.slne.surf.imp.core.client.rpc.giftRpc
 import dev.slne.surf.imp.core.client.rpc.rpcCall
+import dev.slne.surf.imp.core.client.rpc.scheduleRpc
 import dev.slne.surf.imp.paper.gift.GiftService
 import dev.slne.surf.imp.paper.i18n.language
 import dev.slne.surf.imp.paper.i18n.sendTranslated
 import dev.slne.surf.imp.paper.i18n.translate
 import dev.slne.surf.imp.paper.journal.Operations
 import dev.slne.surf.imp.paper.plugin
+import dev.slne.surf.imp.paper.random.RandomRecipients
+import dev.slne.surf.imp.paper.util.runOnThread
 import dev.slne.surf.imp.paper.time.DateInput
 import io.papermc.paper.dialog.Dialog
 import kotlinx.coroutines.Dispatchers
@@ -47,8 +50,11 @@ object GiftMenus {
         mainDialog(language, overview)
     }
 
-    /** Shows the gifts the player sent; open ones can be edited from there. */
-    fun openSent(player: Player) = loadAndShow(player, { giftRpc.findSent(player.uniqueId) }, ::sentDialog)
+    /** Shows the gifts the player sent; open ones can be edited from there, or taken back after the end date. */
+    fun openSent(player: Player) = loadAndShow(
+        player,
+        { scheduleRpc.getSchedule() to giftRpc.findSent(player.uniqueId) },
+    ) { language, (schedule, gifts) -> sentDialog(language, gifts, schedule.ended) }
 
     /** Shows the gifts the player can collect, or tells them they cannot collect yet. */
     fun openReceived(player: Player) = loadAndShow(
@@ -77,16 +83,26 @@ object GiftMenus {
         base {
             title { append(translate(language, "imp.dialog.main.title")) }
             body {
-                plainMessage { append(translate(language, "imp.dialog.main.body")) }
+                val body = if (overview.schedule.ended) "imp.dialog.main.body-ended" else "imp.dialog.main.body"
+                plainMessage { append(translate(language, body)) }
                 plainMessage { append(collectInfo(language, overview.schedule)) }
+                endInfo(language, overview.schedule)?.let { plainMessage { append(it) } }
             }
         }
         type {
             multiAction {
                 columns(1)
-                action {
-                    label { append(translate(language, "imp.dialog.main.new")) }
-                    action { playerCallback { player -> player.showDialog(recipientDialog(language)) } }
+                if (!overview.schedule.ended) {
+                    action {
+                        label { append(translate(language, "imp.dialog.main.new")) }
+                        action { playerCallback { player -> player.showDialog(recipientDialog(language)) } }
+                    }
+                    if (RandomRecipients.isAvailable()) {
+                        action {
+                            label { append(translate(language, "imp.dialog.main.random")) }
+                            action { playerCallback { player -> player.showDialog(randomDialog(language)) } }
+                        }
+                    }
                 }
                 action {
                     label { append(translate(language, "imp.dialog.main.sent", "count" to overview.sentCount)) }
@@ -108,6 +124,16 @@ object GiftMenus {
             translate(language, "imp.dialog.main.collect-open")
         } else {
             translate(language, "imp.dialog.main.collect-from", "date" to DateInput.format(from))
+        }
+    }
+
+    /** Until when gifts can be created, or that it is over; null while no end is set. */
+    private fun endInfo(language: String, schedule: CollectSchedule): Component? {
+        val until = schedule.createUntil ?: return null
+        return if (schedule.ended) {
+            translate(language, "imp.dialog.main.ended")
+        } else {
+            translate(language, "imp.dialog.main.create-until", "date" to DateInput.format(until))
         }
     }
 
@@ -164,6 +190,67 @@ object GiftMenus {
         }
     }
 
+    /** Asks whether the gift for a random player is anonymous, then draws the player and opens the editor. */
+    private fun randomDialog(language: String): Dialog = dialog {
+        base {
+            title { append(translate(language, "imp.dialog.random.title")) }
+            body { plainMessage { append(translate(language, "imp.dialog.random.body")) } }
+            input {
+                boolean(ANONYMOUS_KEY) {
+                    label { append(translate(language, "imp.dialog.recipient.anonymous")) }
+                    initial(false)
+                }
+                text(MESSAGE_KEY) { messageInput(language, "") }
+            }
+        }
+        type {
+            confirmation {
+                yes {
+                    label { append(translate(language, "imp.dialog.next")) }
+                    action {
+                        customPlayerClick { response, player ->
+                            val isAnonymous = response.getBoolean(ANONYMOUS_KEY) ?: false
+                            val message = response.getText(MESSAGE_KEY).orEmpty().trim()
+                            drawRecipient(player, isAnonymous, message)
+                        }
+                    }
+                }
+                no {
+                    label { append(translate(language, "imp.dialog.back")) }
+                    action { playerCallback { player -> openMain(player) } }
+                }
+            }
+        }
+    }
+
+    /** Draws a random recipient and opens the editor, which does not tell who it is. */
+    private fun drawRecipient(player: Player, anonymous: Boolean, message: String) {
+        plugin.launch {
+            val schedule = rpcCall { scheduleRpc.getSchedule() }
+            if (schedule !is RpcOutcome.Ok) return@launch player.sendTranslated("imp.common.unavailable")
+            if (schedule.value.ended) return@launch player.sendTranslated("imp.gift.create-ended")
+
+            player.sendTranslated("imp.gift.random-drawing")
+            val drawn = when (val result = RandomRecipients.draw(player.uniqueId)) {
+                is RandomRecipients.Result.Drawn -> result
+                RandomRecipients.Result.Nobody -> return@launch player.sendTranslated("imp.gift.random-nobody")
+                RandomRecipients.Result.Unavailable -> return@launch player.sendTranslated("imp.common.unavailable")
+            }
+            var opened = false
+            try {
+                if (!player.isOnline) return@launch
+                player.runOnThread {
+                    player.closeDialog()
+                    val (id, name) = drawn.recipient
+                    opened = GiftEditor.openNew(player, id, name, shownName = null, anonymous, message, drawn.reservation)
+                }
+            } finally {
+                // Once opened, the editor releases it when it closes.
+                if (!opened) drawn.reservation.release()
+            }
+        }
+    }
+
     /** Checks the typed recipient; shows the dialog again with the problem, or opens the editor. */
     private fun chooseRecipient(player: Player, language: String, input: String, anonymous: Boolean, message: String) {
         fun retry(key: String, name: String = input) = player.showDialog(
@@ -180,17 +267,21 @@ object GiftMenus {
             }
             val targetName = target.name ?: input
 
-            val outcome = rpcCall { giftRpc.hasGifted(player.uniqueId, target.uniqueId) }
+            val outcome = rpcCall {
+                scheduleRpc.getSchedule().ended to giftRpc.hasGifted(player.uniqueId, target.uniqueId)
+            }
             if (outcome !is RpcOutcome.Ok) return@launch player.sendTranslated("imp.common.unavailable")
+            val (ended, alreadyGifted) = outcome.value
+            if (ended) return@launch player.sendTranslated("imp.gift.create-ended")
             if (!player.isOnline) return@launch
             withContext(plugin.entityDispatcher(player)) {
                 when {
-                    outcome.value -> retry("imp.dialog.recipient.already-gifted", targetName)
+                    alreadyGifted -> retry("imp.dialog.recipient.already-gifted", targetName)
                     Operations.isSendPending(player.uniqueId, target.uniqueId) ->
                         retry("imp.dialog.recipient.pending", targetName)
                     else -> {
                         player.closeDialog()
-                        GiftEditor.openNew(player, target.uniqueId, targetName, anonymous, message)
+                        GiftEditor.openNew(player, target.uniqueId, targetName, targetName, anonymous, message)
                     }
                 }
             }
@@ -209,12 +300,17 @@ object GiftMenus {
         return known.takeIf { it.isOnline || it.hasPlayedBefore() }
     }
 
-    private fun sentDialog(language: String, gifts: List<Gift>): Dialog = dialog {
+    private fun sentDialog(language: String, gifts: List<Gift>, ended: Boolean): Dialog = dialog {
         base {
             title { append(translate(language, "imp.dialog.sent.title")) }
             body {
                 plainMessage {
-                    append(translate(language, if (gifts.isEmpty()) "imp.dialog.sent.empty" else "imp.dialog.sent.body"))
+                    val key = when {
+                        gifts.isEmpty() -> "imp.dialog.sent.empty"
+                        ended -> "imp.dialog.sent.body-ended"
+                        else -> "imp.dialog.sent.body"
+                    }
+                    append(translate(language, key))
                 }
             }
         }
@@ -235,11 +331,13 @@ object GiftMenus {
                         tooltip { append(giftTooltip(language, gift)) }
                         action {
                             playerCallback { player ->
-                                if (gift.collected) {
-                                    player.sendTranslated("imp.gift.already-collected", "recipient" to gift.recipientName)
-                                    openSent(player)
-                                } else {
-                                    player.showDialog(giftDialog(language, gift))
+                                when {
+                                    gift.collected -> {
+                                        player.sendTranslated("imp.gift.already-collected", "recipient" to gift.recipientName)
+                                        openSent(player)
+                                    }
+                                    ended -> player.showDialog(takeBackDialog(language, gift))
+                                    else -> player.showDialog(giftDialog(language, gift))
                                 }
                             }
                         }
@@ -292,6 +390,38 @@ object GiftMenus {
                     action { playerCallback { player -> player.showDialog(messageDialog(language, gift)) } }
                 }
                 exitAction {
+                    label { append(translate(language, "imp.dialog.back")) }
+                    action { playerCallback { player -> openSent(player) } }
+                }
+            }
+        }
+    }
+
+    /** After the end date an open gift can only be taken back; asks before doing so. */
+    private fun takeBackDialog(language: String, gift: Gift): Dialog = dialog {
+        base {
+            title { append(translate(language, "imp.dialog.gift.title", "recipient" to gift.recipientName)) }
+            body {
+                plainMessage {
+                    append(translate(language, "imp.dialog.take-back.body", "recipient" to gift.recipientName))
+                }
+            }
+        }
+        type {
+            confirmation {
+                yes {
+                    label { append(translate(language, "imp.dialog.take-back.confirm")) }
+                    action {
+                        playerCallback { player ->
+                            plugin.launch {
+                                GiftService.takeBack(player, gift.id)
+                                // Without an answer yet, the list would still offer the gift.
+                                if (player.isConnected && !Operations.isPending(gift.id)) openSent(player)
+                            }
+                        }
+                    }
+                }
+                no {
                     label { append(translate(language, "imp.dialog.back")) }
                     action { playerCallback { player -> openSent(player) } }
                 }

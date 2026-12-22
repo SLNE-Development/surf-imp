@@ -1,6 +1,5 @@
 package dev.slne.surf.imp.paper.gift
 
-import com.github.shynixn.mccoroutine.folia.entityDispatcher
 import com.github.shynixn.mccoroutine.folia.launch
 import dev.slne.surf.imp.api.result.OpenGiftResult
 import dev.slne.surf.imp.core.client.rpc.RpcOutcome
@@ -11,9 +10,9 @@ import dev.slne.surf.imp.paper.i18n.sendTranslated
 import dev.slne.surf.imp.paper.journal.Operations
 import dev.slne.surf.imp.paper.journal.PendingOp
 import dev.slne.surf.imp.paper.plugin
+import dev.slne.surf.imp.paper.util.runOnThread
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
-import kotlinx.coroutines.withContext
 import org.bukkit.entity.Player
 
 /** Unwraps gift packages. */
@@ -45,7 +44,7 @@ object PackageService {
             OpenGiftResult.NotFound -> return player.sendTranslated("imp.package.gone")
         }
         if (!player.isOnline) return
-        withContext(plugin.entityDispatcher(player)) { reserve(player, giftId, contents) }
+        player.runOnThread { reserve(player, giftId, contents) }
     }
 
     /** Takes the package from [player] and unwraps it, if it is still there and its contents fit. */
