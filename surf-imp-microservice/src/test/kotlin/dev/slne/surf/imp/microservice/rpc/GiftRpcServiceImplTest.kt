@@ -160,6 +160,26 @@ class GiftRpcServiceImplTest {
     }
 
     @Test
+    fun `an open editor does not block collecting beyond the end date`(): Unit = runBlocking {
+        val end = Instant.parse("2026-12-30T00:00:00Z")
+        fun at(now: Instant): GiftRpcServiceImpl {
+            val clock = ImpClock(Clock.fixed(now, ZoneOffset.UTC))
+            return GiftRpcServiceImpl(clock, ScheduleRpcServiceImpl(clock))
+        }
+        val id = createdId()
+        openCollecting()
+        schedule.setCreateUntil(end)
+        val before = at(end.minusSeconds(1))
+        val lock = assertIs<BeginEditResult.Success>(before.beginEdit(id, sender))
+        assertEquals(true, before.refreshEdit(id, lock.lockToken))
+        assertEquals(CollectGiftResult.Busy, before.collect(UUID.randomUUID(), id, recipient))
+
+        assertEquals(false, at(end).refreshEdit(id, lock.lockToken))
+
+        assertIs<CollectGiftResult.Success>(at(end).collect(UUID.randomUUID(), id, recipient))
+    }
+
+    @Test
     fun `a gift stored before the end date is still confirmed afterwards`(): Unit = runBlocking {
         val operation = UUID.randomUUID()
         val first = create(operation)

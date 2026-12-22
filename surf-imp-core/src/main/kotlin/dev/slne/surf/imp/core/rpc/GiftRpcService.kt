@@ -68,7 +68,10 @@ interface GiftRpcService {
      */
     suspend fun beginEdit(giftId: ULong, sender: UUID): BeginEditResult
 
-    /** Extends the lock [lockToken] of [giftId]; false if it is no longer the gift's lock. */
+    /**
+     * Extends the lock [lockToken] of [giftId]; false if it is no longer the gift's lock. From the end date on
+     * the lock is released instead, also with false.
+     */
     suspend fun refreshEdit(giftId: ULong, lockToken: UUID): Boolean
 
     /**

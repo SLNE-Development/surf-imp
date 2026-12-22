@@ -168,11 +168,13 @@ already gave a gift are never drawn. The list of active players is refreshed eve
 Players with the fewest gifts are drawn first, by chance among equals: nobody is drawn for a second gift while
 another eligible player has none. Every gift counts, also those sent by name; withdrawn gifts do not. A drawn
 player counts as given while the sender packs the gift, but only on that server, so two servers drawing at the
-same moment can pick the same player.
+same moment can pick the same player. While a gift is being sent, a draw at that moment on the same server can
+count it more than once, so its recipient may be passed over for that draw.
 
 With `exclude-banned`, every drawn player is checked for a ban right then; if there is one, the next player is
 drawn. A player found banned is skipped for five minutes without asking again, so after an unban it can take
-that long until they can be drawn.
+that long until they can be drawn. Only the moment of the draw counts: if the player is banned while the sender
+still packs the gift, it is sent anyway.
 
 ### 10. Check
 

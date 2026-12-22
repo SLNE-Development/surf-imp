@@ -112,6 +112,11 @@ class GiftRpcServiceImpl(private val clock: ImpClock, private val schedule: Sche
         suspendTransaction {
             val (gift, lock) = GiftRepository.findWithLock(giftId) ?: return@suspendTransaction false
             if (gift.collected || !lock.isHeldBy(lockToken)) return@suspendTransaction false
+            if (schedule.hasEnded()) {
+                // Nothing can be saved anymore, so an editor left open must not keep the recipient waiting.
+                GiftRepository.updateLock(giftId, null, null)
+                return@suspendTransaction false
+            }
             GiftRepository.updateLock(giftId, lockToken, GiftRules.lockUntil(clock.now()))
             true
         }
