@@ -116,7 +116,7 @@ by hand.
    ```yaml
    package-item-id: wichtel_geschenk
    ```
-3. Restart the server; the config is only read on startup.
+3. Run `/imp reload` or restart the server. Packages already handed out keep their look.
 
 The configured item only gives the package its look: name and lore are replaced by the plugin. If the ID does
 not exist, gifts cannot be collected (they stay stored) and the console logs an error. Packages that were
@@ -148,5 +148,6 @@ opens collecting right away, which is handy for testing.
 | `/imp npc <npc>` – makes a surf-npc NPC an imp | `.npc` |
 | `/imp npc <npc> remove` – removes the link | `.npc` |
 | `/imp date <yyyy-MM-ddTHH:mm\|none>` | `.date` |
+| `/imp reload` – reloads `config.yml` on this server | `.reload` |
 
 Every subcommand also requires the base permission `surf.imp.command.imp`. Players need no permission.

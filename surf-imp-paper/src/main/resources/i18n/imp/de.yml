@@ -106,6 +106,8 @@ imp.command.npc.already-linked: '<info-prefix/><info>Der NPC </info><var>{npc}</
 imp.command.npc.not-linked: '<error-prefix/><error>Der NPC </error><var>{npc}</var><error> ist kein Wichtel.</error>'
 imp.command.info.npc-none: '<key>Wichtel-NPCs: </key><var>keine</var>'
 imp.command.info.npc: '<key>Wichtel-NPCs: </key><var>{npcs}</var>'
+imp.command.reload.success: '<success-prefix/><success>Die Config wurde neu geladen.</success>'
+imp.command.reload.failed: '<error-prefix/><error>Die Config konnte nicht geladen werden, die bisherige bleibt aktiv. Details stehen in der Konsole.</error>'
 
 # Gift package and book
 imp.package.name: '<primary><bold>✦ Wichtelgeschenk ✦</bold></primary>'

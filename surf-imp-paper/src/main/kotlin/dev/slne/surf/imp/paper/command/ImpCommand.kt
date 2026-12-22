@@ -11,15 +11,19 @@ import dev.slne.surf.imp.api.gift.CollectSchedule
 import dev.slne.surf.imp.core.client.rpc.RpcOutcome
 import dev.slne.surf.imp.core.client.rpc.rpcCall
 import dev.slne.surf.imp.core.client.rpc.scheduleRpc
+import dev.slne.surf.imp.paper.config.ImpConfig
 import dev.slne.surf.imp.paper.gift.GiftNotifier
 import dev.slne.surf.imp.paper.i18n.sendTranslated
 import dev.slne.surf.imp.paper.npc.ImpNpcs
 import dev.slne.surf.imp.paper.time.DateInput
 import dev.slne.surf.imp.paper.util.ImpPermissions
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import net.kyori.adventure.audience.Audience
+import java.io.UncheckedIOException
 import java.time.Instant
 
-/** `/imp`: staff commands to link surf-npc NPCs to the imp and set the network-wide collect date. */
+/** `/imp`: staff commands to link surf-npc NPCs to the imp, set the network-wide collect date and reload the config. */
 fun impCommand() = commandTree("imp") {
     withPermission(ImpPermissions.COMMAND_IMP)
 
@@ -56,6 +60,22 @@ fun impCommand() = commandTree("imp") {
             anyExecutorSuspend { sender, args -> sender.setDate(args["date"] as String) }
         }
     }
+
+    // reload: reads config.yml again
+    literalArgument("reload") {
+        withPermission(ImpPermissions.COMMAND_RELOAD)
+        anyExecutorSuspend { sender, _ -> sender.reloadConfig() }
+    }
+}
+
+private suspend fun Audience.reloadConfig() {
+    try {
+        withContext(Dispatchers.IO) { ImpConfig.reloadFromFile() }
+    } catch (_: UncheckedIOException) {
+        // The config manager logs the cause and keeps the previous config.
+        return sendTranslated("imp.command.reload.failed")
+    }
+    sendTranslated("imp.command.reload.success")
 }
 
 private suspend fun Audience.setDate(input: String) {
